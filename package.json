@@ -1,0 +1,28 @@
+{
+  "name": "steve-mcp",
+  "version": "0.0.0",
+  "description": "Unofficial remote MCP server for the niceshops Steve Fulfillment API, on Cloudflare Workers",
+  "license": "UNLICENSED",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vrsttl/steve-mcp.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.29.2",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "private": true
+}
