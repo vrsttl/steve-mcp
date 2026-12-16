@@ -40,6 +40,11 @@ class Statement {
   }
 
   async run(): Promise<{ results: unknown[]; success: true; meta: { changes: number } }> {
+    return this.runSync()
+  }
+
+  /** Synchronous, so batch() never yields inside its transaction. */
+  runSync(): { results: unknown[]; success: true; meta: { changes: number } } {
     const stmt = this.statement()
     if (stmt.columns().length > 0) {
       const rows = stmt.all(...this.params)
@@ -77,7 +82,8 @@ export class SqliteD1 {
     this.db.exec('BEGIN')
     try {
       const out = []
-      for (const s of statements) out.push(await s.run())
+      // No await between BEGIN and COMMIT: a parallel batch cannot start inside this one.
+      for (const s of statements) out.push(s.runSync())
       this.db.exec('COMMIT')
       return out
     } catch (err) {
