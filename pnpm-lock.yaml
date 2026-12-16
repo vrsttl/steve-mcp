@@ -11,9 +11,6 @@ importers:
       '@cloudflare/workers-oauth-provider':
         specifier: 1.4.2
         version: 1.4.2
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7)
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
@@ -27,6 +24,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7)
       '@readme/openapi-parser':
         specifier: 12.0.0
         version: 12.0.0(@scalar/openapi-types@0.9.10)
