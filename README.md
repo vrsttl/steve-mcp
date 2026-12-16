@@ -68,11 +68,11 @@ Quit and restart Claude Desktop. Or use the one-click extension (see below).
 ### Claude Code
 
 ```bash
-claude mcp add --scope user --transport stdio \
+claude mcp add --scope user \
   --env STEVE_CLIENT_ID=your-client-id \
   --env STEVE_CLIENT_SECRET=your-client-secret \
   --env STEVE_SHOP_CODE=YOURSHOP \
-  steve -- npx -y steve-mcp
+  --transport stdio steve -- npx -y steve-mcp
 ```
 
 `--scope user` keeps the entry in your own `~/.claude.json` rather than a project `.mcp.json` that could be committed. Check with `claude mcp list`.
@@ -185,7 +185,7 @@ An alternative to the npx setup, for Claude Desktop only.
 
 1. Get `steve-mcp.mcpb` (CI builds it on every run as the `steve-mcp-mcpb` artifact; build it yourself with `pnpm bundle`).
 2. Double-click it, or drag it into Claude Desktop under Settings > Extensions.
-3. Fill in the sandbox fields, the production fields, or both. Client secrets are `sensitive` fields: masked on entry and, per the MCPB spec, "stored securely" by Claude Desktop (expected to be the OS keychain; not confirmed by us).
+3. Fill in the sandbox fields, the production fields, or both. If you fill in only the production fields, set Default environment to `prod`: it starts as `sandbox`, and the server refuses to start when that environment has no credentials. Client secrets are `sensitive` fields: masked on entry and, per the MCPB spec, "stored securely" by Claude Desktop (expected to be the OS keychain; not confirmed by us).
 
 The server is inside the file, so it needs no npx or internet access to npm.
 

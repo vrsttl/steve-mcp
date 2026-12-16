@@ -6,5 +6,6 @@ coverage/
 .DS_Store
 .claude-state.md
 .vitest/
+.dev.vars
 mcpb/server/
 *.mcpb
