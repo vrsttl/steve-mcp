@@ -1,0 +1,11 @@
+# Copy to .dev.vars (gitignored) for `wrangler dev`. Dev tenant resolver only; PR B replaces it.
+# Callers send: Authorization: Bearer <DEV_API_TOKEN>
+DEV_API_TOKEN=change-me-to-a-long-random-string
+DEV_TENANT_ID=dev
+DEV_TENANT_ORDERS_PER_14_DAYS=0
+STEVE_SANDBOX_CLIENT_ID=
+STEVE_SANDBOX_CLIENT_SECRET=
+STEVE_SANDBOX_SHOP_CODE=
+STEVE_PROD_CLIENT_ID=
+STEVE_PROD_CLIENT_SECRET=
+STEVE_PROD_SHOP_CODE=
