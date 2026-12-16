@@ -48,6 +48,8 @@ export interface Keyring {
   sign(value: string): Promise<string>
   /** Constant-time check of a signature made by `sign`. */
   verify(value: string, signature: string): Promise<boolean>
+  /** Keyed hash (hex HMAC-SHA-256) of a client IP, for rate limits. Raw IPs are never stored. */
+  hashIp(ip: string): Promise<string>
 }
 
 function decodeMasterKey(masterKey: string | undefined): Uint8Array {
@@ -75,6 +77,7 @@ export async function createKeyring(masterKey: string | undefined): Promise<Keyr
     false,
     ['sign', 'verify'],
   )
+  const ipKey = await crypto.subtle.deriveKey(hkdf('ip-hash'), base, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign'])
   return {
     credentialKey: (tenantId) => aesKey(`tenant-credentials:${tenantId}`),
     tokenKey: (tenantId) => aesKey(`steve-token:${tenantId}`),
@@ -89,6 +92,10 @@ export async function createKeyring(masterKey: string | undefined): Promise<Keyr
         return false
       }
       return crypto.subtle.verify('HMAC', signingKey, bytes, encoder.encode(value))
+    },
+    async hashIp(ip) {
+      const mac = new Uint8Array(await crypto.subtle.sign('HMAC', ipKey, encoder.encode(ip)))
+      return Array.from(mac, (byte) => byte.toString(16).padStart(2, '0')).join('')
     },
   }
 }

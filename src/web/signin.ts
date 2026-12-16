@@ -15,6 +15,7 @@
 import type { AuthRequest } from '@cloudflare/workers-oauth-provider'
 
 import { sha256Hex } from '../crypto.js'
+import { TOO_MANY_ATTEMPTS, clientIp, rateLimited, withinLimit } from '../rate-limit.js'
 import type { Services } from '../services.js'
 import {
   MAGIC_LINK_MAX_PER_WINDOW,
@@ -55,6 +56,11 @@ export async function startSignIn(
   const now = s.now()
   // From /authorize the consent form is used up: retrying means starting over in the app.
   const retry = options.authRequest ? ' Start connecting again from your app.' : ''
+  // Per client IP, whatever the address: one caller cannot mail many inboxes.
+  const ipHash = await s.keyring.hashIp(clientIp(request))
+  if (!(await withinLimit(s.env.SIGNIN_IP_LIMITER, ipHash))) {
+    return rateLimited('SIGNIN_IP_LIMITER', `${TOO_MANY_ATTEMPTS}${retry}`, undefined, headers)
+  }
   if ((await recentLinkCount(s.db, email, now)) >= MAGIC_LINK_MAX_PER_WINDOW) {
     return messagePage(
       'Check your inbox',
