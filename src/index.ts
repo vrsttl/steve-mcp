@@ -26,8 +26,8 @@ export interface McpProps extends Record<string, unknown> {
   tenantId: string
 }
 
-export function clientFactoryFor(env: Env): ClientFactory {
-  return createClientFactory({ tokenCache: env.TOKEN_CACHE, logger: jsonLogger })
+export function clientFactoryFor(_env: Env): ClientFactory {
+  return createClientFactory({ logger: jsonLogger })
 }
 
 export class SteveMcp extends McpAgent<Env, unknown, McpProps> {
