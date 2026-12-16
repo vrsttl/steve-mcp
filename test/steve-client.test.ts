@@ -16,7 +16,7 @@ describe('createClientFactory', () => {
 
   it('sends token and API requests to the override hosts when given', async () => {
     const urls: string[] = []
-    const fetch = async (input: RequestInfo | URL) => {
+    const fetch = async (input: string | URL | Request) => {
       const url = input instanceof Request ? input.url : String(input)
       urls.push(url)
       if (url.endsWith('/oauth/token')) return Response.json({ access_token: 'tok', token_type: 'Bearer', expires_in: 3600 })

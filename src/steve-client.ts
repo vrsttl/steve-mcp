@@ -12,6 +12,8 @@ import type { ClientFactory } from './tools/registry.js'
 
 export interface ClientFactoryOptions {
   logger?: SteveLogger
+  /** Stand-in Steve hosts (tests only, see config.ts). */
+  apiOverride?: { baseUrl: string; tokenUrl: string }
   fetch?: FetchLike
   /** Total attempts per call, including the first (client default 3). */
   maxAttempts?: number
@@ -41,6 +43,8 @@ export function createClientFactory(options: ClientFactoryOptions = {}): ClientF
       fetch: options.fetch,
       maxAttempts: options.maxAttempts,
       sleep: options.sleep,
+      baseUrl: options.apiOverride?.baseUrl,
+      tokenUrl: options.apiOverride?.tokenUrl,
     })
     // Read tools call GET operations whose shapes are the same in both specs.
     return client as ReadClient
