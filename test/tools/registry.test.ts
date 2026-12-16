@@ -71,6 +71,10 @@ describe('runTool', () => {
     expect(resultOf(await call('api_budget_status', undefined)).env).toBe('sandbox')
   })
 
+  it('names the environment that answered', async () => {
+    expect(await call('api_budget_status', { env: 'prod' }, { tenant: bothEnvTenant })).toMatchObject({ ok: true, env: 'prod' })
+  })
+
   it('records the Steve requests of a call in the budget, also when it fails', async () => {
     const budget = createBudgetTracker()
     steveGet('/stock', () => json({ data: [] }))

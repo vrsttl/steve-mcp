@@ -34,6 +34,12 @@ export const mixedCurrencyQuotes = [
   { deliveryServiceCode: 'A', price: [{ value: 12, currency: 'USD' }, { value: 10, currency: 'EUR' }] },
 ]
 
+/** Neither quote has a EUR price. */
+export const unpricedQuotes = [
+  { deliveryServiceCode: 'NOPRICE', price: null },
+  { deliveryServiceCode: 'USDONLY', price: [{ value: 5, currency: 'USD' }] },
+]
+
 export const carrierRows = [
   { code: 'DACHSER', name: 'Dachser' },
   { code: 'POST', name: 'Austrian Post' },

@@ -98,4 +98,14 @@ describe('fetchPage', () => {
     expect((await fetchPage({ limit: 2 }, ok([1]))).next).toBeUndefined()
     expect(decodeCursor((await fetchPage({ limit: 2 }, ok([1, 2]))).next!)).toEqual({ page: 2, pageSize: 2 })
   })
+
+  it('stops offering next at the last page a cursor can name', async () => {
+    const last = encodeCursor({ page: 10_000, pageSize: 2 })
+    expect((await fetchPage({ limit: 2, cursor: last }, ok([1, 2]))).next).toBeUndefined()
+    const before = encodeCursor({ page: 9_999, pageSize: 2 })
+    expect(decodeCursor((await fetchPage({ limit: 2, cursor: before }, ok([1, 2]))).next!)).toEqual({
+      page: 10_000,
+      pageSize: 2,
+    })
+  })
 })

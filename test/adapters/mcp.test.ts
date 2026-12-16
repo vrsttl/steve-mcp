@@ -55,6 +55,7 @@ describe('MCP adapter', () => {
     const result = await client.callTool({ name: 'stock_get', arguments: { productNumbers: ['x'] } })
     expect(result.isError).toBeFalsy()
     expect(JSON.parse(textOf(result as { content: unknown }))).toEqual({
+      env: 'sandbox',
       count: 1,
       stock: [{ productNumber: 'x', available: 2 }],
     })
@@ -77,6 +78,7 @@ describe('MCP adapter', () => {
       content: Array<Record<string, unknown>>
     }
     expect(JSON.parse(result.content[0].text as string)).toEqual({
+      env: 'sandbox',
       deliveryNumber: 'D 1',
       documentCode: 'deliverySlipNote',
       file: { name: 'D 1-delivery-slip.pdf', mimeType: 'application/pdf', sizeBytes: 4 },
@@ -101,6 +103,8 @@ describe('MCP adapter', () => {
 
 describe('toCallToolResult', () => {
   it('wraps a plain answer', () => {
-    expect(toCallToolResult({ ok: true, result: { a: 1 } })).toEqual({ content: [{ type: 'text', text: '{"a":1}' }] })
+    expect(toCallToolResult({ ok: true, env: 'prod', result: { a: 1 } })).toEqual({
+      content: [{ type: 'text', text: '{"env":"prod","a":1}' }],
+    })
   })
 })

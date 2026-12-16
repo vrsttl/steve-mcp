@@ -34,7 +34,7 @@ describe('REST adapter', () => {
     steveGet('/stock', () => json({ data: [{ productNumber: 'x', available: 1 }] }))
     const res = await handleRest(post('/api/tools/stock_get', JSON.stringify({ productNumbers: ['x'] })), deps)
     expect(res?.status).toBe(200)
-    expect(await bodyOf(res)).toEqual({ result: { count: 1, stock: [{ productNumber: 'x', available: 1 }] } })
+    expect(await bodyOf(res)).toEqual({ env: 'sandbox', result: { count: 1, stock: [{ productNumber: 'x', available: 1 }] } })
   })
 
   it('treats an empty body as no input', async () => {
@@ -148,5 +148,8 @@ describe('buildOpenApi', () => {
     const list = doc.paths['/api/tools/order_list'].post.requestBody.content['application/json'].schema
     expect(list.properties.limit.default).toBe(20)
     expect(list.required ?? []).not.toContain('limit')
+    const ok = op.responses['200'].content['application/json'].schema
+    expect(ok.required).toEqual(['env', 'result'])
+    expect(ok.properties.env.enum).toEqual(['sandbox', 'prod'])
   })
 })

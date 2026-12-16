@@ -30,7 +30,6 @@ describe('order_get', () => {
         cancelable: true,
         editable: false,
         partialDeliveryPending: false,
-        shipTo: { countryCode: 'AT', zipCode: '8082', city: 'Kirchbach' },
         items: [
           { productNumber: 'effeuno-n3', title: 'Oven N3', ordered: 1, delivered: 0, canceled: 0, available: 1 },
           { productNumber: 'flour-1kg', title: 'Flour', ordered: 3, delivered: 3, returned: 1 },
@@ -38,11 +37,13 @@ describe('order_get', () => {
       },
     })
     expect(JSON.stringify(result)).not.toContain('erika@example.com')
+    expect(JSON.stringify(result)).not.toContain('Kirchbach')
   })
 
   it('adds customer contact data on request', async () => {
     steveGet('/order/:orderNumber', () => json(fullOrder))
     const result = resultOf(await call('order_get', { orderNumber: 'A1B2C3', includeCustomer: true }))
+    expect(result.order.shipTo).toEqual({ countryCode: 'AT', zipCode: '8082', city: 'Kirchbach' })
     expect(result.order.customer).toEqual({
       name: 'Erika Muster',
       company: 'Muster GmbH',
@@ -74,6 +75,11 @@ describe('order_get', () => {
       orderNumber: 'NEW1',
       message: expect.stringContaining('few minutes'),
     })
+  })
+
+  it('treats a successful answer without a body as unexpected, not as a missing order', async () => {
+    steveGet('/order/:orderNumber', () => new Response(null, { headers: { 'Content-Length': '0' } }))
+    expect(errorOf(await call('order_get', { orderNumber: 'A1B2C3' })).code).toBe('steve_unexpected_response')
   })
 
   it('uses the production host when asked', async () => {

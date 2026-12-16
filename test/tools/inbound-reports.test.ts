@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { bareInbound, hugeInbound, openInbound } from '../fixtures/inbound.fixture.js'
-import { carrierRows, clearingRows, mixedCurrencyQuotes, movementRows, quoteRowsFixture } from '../fixtures/reports.fixture.js'
+import { carrierRows, clearingRows, mixedCurrencyQuotes, unpricedQuotes, movementRows, quoteRowsFixture } from '../fixtures/reports.fixture.js'
 import { call, collection, errorOf, json, query, resultOf, steveGet, useMsw } from '../helpers/steve.js'
 
 useMsw()
@@ -192,6 +192,19 @@ describe('delivery_expense_quote', () => {
       quotes: [],
       message: expect.stringContaining('no carrier'),
     })
+  })
+
+  it('treats a successful answer without a body as unexpected', async () => {
+    steveGet('/delivery-expense', () => new Response(null, { headers: { 'Content-Length': '0' } }))
+    expect(errorOf(await call('delivery_expense_quote', parcel)).code).toBe('steve_unexpected_response')
+  })
+
+  it('names no cheapest carrier when no quote has a EUR price', async () => {
+    steveGet('/delivery-expense', () => json(collection(unpricedQuotes)))
+    const result = resultOf(await call('delivery_expense_quote', parcel))
+    expect(result.count).toBe(2)
+    expect(result.quotes.map((q: { carrier: string }) => q.carrier)).toEqual(['NOPRICE', 'USDONLY'])
+    expect(result).not.toHaveProperty('cheapest')
   })
 
   it('rejects a lower-case country and a zero weight', async () => {
