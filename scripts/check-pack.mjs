@@ -5,15 +5,23 @@
 // Usage: pnpm build && node scripts/check-pack.mjs
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'steve-mcp-pack-'))
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+// Run npm's own JavaScript CLI through Node, without a shell, so paths with
+// spaces stay single arguments on every platform (npm.cmd needs a shell).
+const nodeDir = dirname(process.execPath)
+const npmCli = [
+  join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+].find(existsSync)
+const npm = (args, options) =>
+  npmCli ? execFileSync(process.execPath, [npmCli, ...args], options) : execFileSync('npm', args, options)
 
 // Only PATH and HOME-like basics; drop every npm and token variable.
 const env = {
@@ -32,7 +40,7 @@ function fail(message) {
 
 try {
   const packed = JSON.parse(
-    execFileSync(npm, ['pack', '--json', '--ignore-scripts', '--pack-destination', dir], { cwd: root, env, encoding: 'utf8', shell: process.platform === 'win32' }),
+    npm(['pack', '--json', '--ignore-scripts', '--pack-destination', dir], { cwd: root, env, encoding: 'utf8' }),
   )
   const tarball = join(dir, packed[0].filename)
   const files = packed[0].files.map((f) => f.path).sort()
@@ -41,7 +49,7 @@ try {
   const project = join(dir, 'project')
   mkdirSync(project)
   writeFileSync(join(project, 'package.json'), '{"name":"check-pack","private":true}\n')
-  execFileSync(npm, ['install', '--no-audit', '--no-fund', tarball], { cwd: project, env, stdio: 'inherit', shell: process.platform === 'win32' })
+  npm(['install', '--no-audit', '--no-fund', tarball], { cwd: project, env, stdio: 'inherit' })
 
   const bin = join(project, 'node_modules', ...pkg.name.split('/'), pkg.bin['steve-mcp'])
   const version = spawnSync(process.execPath, [bin, '--version'], { env, encoding: 'utf8' })
