@@ -1,8 +1,8 @@
 {
-  "name": "@vrsttl/steve-mcp",
+  "name": "steve-mcp",
   "version": "0.0.0",
-  "description": "Unofficial local MCP server (stdio) for the niceshops Steve Fulfillment API",
-  "license": "UNLICENSED",
+  "description": "Unofficial local MCP server (stdio) for the niceshops Steve Fulfillment API. Not affiliated with niceshops GmbH or Steve.",
+  "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
@@ -24,7 +24,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

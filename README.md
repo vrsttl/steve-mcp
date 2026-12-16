@@ -19,13 +19,13 @@ A local Model Context Protocol (MCP) server that gives AI apps read-only tools f
 
 ## Quick start: npx
 
-Every client starts steve-mcp the same way: `"command": "npx", "args": ["-y", "@vrsttl/steve-mcp"]` plus your credentials in `env`. npx downloads the package from the public npm registry; there is nothing to clone or build and no registry setup. (The package is not published yet; this is how it will be installed once it is.)
+Every client starts steve-mcp the same way: `"command": "npx", "args": ["-y", "steve-mcp"]` plus your credentials in `env`. npx downloads the package from the public npm registry; there is nothing to clone or build and no registry setup. (The package is not published yet; this is how it will be installed once it is.)
 
 To check it by hand:
 
 ```bash
-npx -y @vrsttl/steve-mcp --version
-STEVE_CLIENT_ID=... STEVE_CLIENT_SECRET=... STEVE_SHOP_CODE=... npx -y @vrsttl/steve-mcp
+npx -y steve-mcp --version
+STEVE_CLIENT_ID=... STEVE_CLIENT_SECRET=... STEVE_SHOP_CODE=... npx -y steve-mcp
 ```
 
 The second command prints `steve-mcp: sandbox (shop ...); default sandbox` on stderr and waits for an MCP client on stdin. Press Ctrl+C to stop.
@@ -52,7 +52,7 @@ Settings > Developer > Edit Config opens `claude_desktop_config.json` (macOS `~/
   "mcpServers": {
     "steve": {
       "command": "npx",
-      "args": ["-y", "@vrsttl/steve-mcp"],
+      "args": ["-y", "steve-mcp"],
       "env": {
         "STEVE_CLIENT_ID": "your-client-id",
         "STEVE_CLIENT_SECRET": "your-client-secret",
@@ -72,7 +72,7 @@ claude mcp add --scope user --transport stdio \
   --env STEVE_CLIENT_ID=your-client-id \
   --env STEVE_CLIENT_SECRET=your-client-secret \
   --env STEVE_SHOP_CODE=YOURSHOP \
-  steve -- npx -y @vrsttl/steve-mcp
+  steve -- npx -y steve-mcp
 ```
 
 `--scope user` keeps the entry in your own `~/.claude.json` rather than a project `.mcp.json` that could be committed. Check with `claude mcp list`.
@@ -86,7 +86,7 @@ claude mcp add --scope user --transport stdio \
   "mcpServers": {
     "steve": {
       "command": "npx",
-      "args": ["-y", "@vrsttl/steve-mcp"],
+      "args": ["-y", "steve-mcp"],
       "env": {
         "STEVE_CLIENT_ID": "your-client-id",
         "STEVE_CLIENT_SECRET": "your-client-secret",
@@ -110,7 +110,7 @@ claude mcp add --scope user --transport stdio \
     "steve": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@vrsttl/steve-mcp"],
+      "args": ["-y", "steve-mcp"],
       "env": {
         "STEVE_CLIENT_ID": "your-client-id",
         "STEVE_CLIENT_SECRET": "${input:steve-client-secret}",
@@ -132,7 +132,7 @@ This format, and `${input:...}` in particular, works only in VS Code's "Local" h
   "mcpServers": {
     "steve": {
       "command": "npx",
-      "args": ["-y", "@vrsttl/steve-mcp"],
+      "args": ["-y", "steve-mcp"],
       "env": {
         "STEVE_CLIENT_ID": "your-client-id",
         "STEVE_CLIENT_SECRET": "$STEVE_CLIENT_SECRET",
@@ -152,7 +152,7 @@ OpenAI's docs say the ChatGPT desktop app, the Codex CLI and the IDE extension s
 ```toml
 [mcp_servers.steve]
 command = "npx"
-args = ["-y", "@vrsttl/steve-mcp"]
+args = ["-y", "steve-mcp"]
 
 [mcp_servers.steve.env]
 STEVE_CLIENT_ID = "your-client-id"
@@ -232,7 +232,7 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 | `No Steve credentials are configured` | Set one full set: `STEVE_CLIENT_ID`, `STEVE_CLIENT_SECRET`, `STEVE_SHOP_CODE`. |
 | `Incomplete Steve credentials: also set ...` | Add the named variable; a set needs all three values. |
 | `needs Node.js 22 or newer` | Update Node.js. MCP apps use the `node`/`npx` on their PATH, which may differ from your terminal's. |
-| `npm error 404` from npx | The package name is wrong or not published yet. Run `npm view @vrsttl/steve-mcp version` to check. |
+| `npm error 404` from npx | The package name is wrong or not published yet. Run `npm view steve-mcp version` to check. |
 | Tool error `no_credentials` | The tool asked for an environment you did not configure. Add its set and restart the app, or leave `env` empty. |
 | Tool error `steve_auth_failed` | Steve rejected the client ID or secret for that environment. Sandbox and production use different credentials. |
 | Tool error `steve_rate_limited` | Wait for the time given in `retryAfterSeconds`, and check `api_budget_status`. |
@@ -252,3 +252,7 @@ pnpm bundle          # steve-mcp.mcpb from mcpb/manifest.json (validated with mc
 ```
 
 The end-to-end test builds the bin, spawns it and talks MCP over stdio against a local stand-in for Steve. It points the server there with `STEVE_MCP_TEST_API_URL`, a test-only variable that only accepts plain `http` on `127.0.0.1` or `localhost`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Attila Veres. "Steve" and "niceshops" are names of their respective owners; this project is unofficial and not affiliated with them.

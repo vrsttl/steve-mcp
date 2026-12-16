@@ -1,4 +1,4 @@
-// Proves `npx -y @vrsttl/steve-mcp` works from the public registry alone:
+// Proves `npx -y steve-mcp` works from the public registry alone:
 // packs the package, installs the tarball into an empty temp project with an
 // empty npm user config (no .npmrc, no GitHub token, public registry only),
 // then runs the installed bin.
@@ -43,7 +43,7 @@ try {
   writeFileSync(join(project, 'package.json'), '{"name":"check-pack","private":true}\n')
   execFileSync(npm, ['install', '--no-audit', '--no-fund', tarball], { cwd: project, env, stdio: 'inherit', shell: process.platform === 'win32' })
 
-  const bin = join(project, 'node_modules', '@vrsttl', 'steve-mcp', pkg.bin['steve-mcp'])
+  const bin = join(project, 'node_modules', ...pkg.name.split('/'), pkg.bin['steve-mcp'])
   const version = spawnSync(process.execPath, [bin, '--version'], { env, encoding: 'utf8' })
   if (version.status !== 0 || version.stdout.trim() !== pkg.version) fail(`--version gave "${version.stdout.trim()}" (exit ${version.status})`)
   else console.log(`check-pack: --version ${version.stdout.trim()}`)

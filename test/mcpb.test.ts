@@ -38,6 +38,7 @@ describe('mcpb/manifest.json', () => {
     expect(manifest.manifest_version).toBe('0.3')
     expect(manifest.name).toBe(SERVER_NAME)
     expect(manifest.version).toBe(pkg.version)
+    expect(manifest.license).toBe(pkg.license)
     expect(manifest.compatibility.runtimes.node).toBe(pkg.engines.node)
     expect(manifest.server).toMatchObject({
       type: 'node',
