@@ -9,8 +9,9 @@ type QuoteLike = Loose<{
   price?: Array<{ value?: number; currency?: string }>
 }>
 
-function firstAmount(quote: { prices: Array<{ amount?: number | null }> }): number {
-  return quote.prices[0]?.amount ?? Number.POSITIVE_INFINITY
+/** Rank by the EUR price; a quote without one sorts last. */
+function eurAmount(quote: { prices: Array<{ amount?: number | null; currency?: string | null }> }): number {
+  return quote.prices.find((p) => p.currency === 'EUR')?.amount ?? Number.POSITIVE_INFINITY
 }
 
 export function quoteRows(quotes: QuoteLike[]) {
@@ -19,7 +20,7 @@ export function quoteRows(quotes: QuoteLike[]) {
       carrier: q.deliveryServiceCode,
       prices: (q.price ?? []).map((p) => compact({ amount: p.value, currency: p.currency })),
     }))
-    .sort((a, b) => firstAmount(a) - firstAmount(b))
+    .sort((a, b) => eurAmount(a) - eurAmount(b))
     .map((q) => compact(q))
 }
 
@@ -29,7 +30,7 @@ export const deliveryExpenseQuote = defineTool({
   name: 'delivery_expense_quote',
   title: 'Shipping price quote',
   description:
-    'Asks Steve what shipping one parcel to a destination would cost with each carrier it offers, cheapest first. Give the destination country, optionally the postcode, and the parcel weight in grams and size in millimetres. Prices are what Steve charges you, not what the customer pays.',
+    'Asks Steve what shipping one parcel to a destination would cost with each carrier it offers, cheapest first (by the EUR price). Give the destination country, optionally the postcode, and the parcel weight in grams and size in millimetres. Prices are what Steve charges you, not what the customer pays.',
   inputSchema: z.object({
     env: envField,
     countryCode: z

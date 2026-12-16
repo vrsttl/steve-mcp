@@ -4,7 +4,7 @@
  * OAuth token is shared through the KV token store when one is given.
  */
 
-import { createSteveClient, type FetchLike, type SteveLogger } from '@vrsttl/steve-api-client'
+import { createMemoryTokenStore, createSteveClient, type FetchLike, type SteveLogger } from '@vrsttl/steve-api-client'
 
 import { ToolError } from './errors.js'
 import { createKvTokenStore, type KvLike } from './kv-token-store.js'
@@ -21,6 +21,13 @@ export interface ClientFactoryOptions {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
 
+/**
+ * Fallback token cache shared by every client in this isolate. The client's
+ * own default lives per client, and a client is built per tool call. Keys
+ * carry env, client id and token URL, so different credentials never mix.
+ */
+const isolateTokenStore = createMemoryTokenStore()
+
 export function createClientFactory(options: ClientFactoryOptions = {}): ClientFactory {
   return (tenant, env) => {
     const credentials = tenant.credentials[env]
@@ -32,7 +39,9 @@ export function createClientFactory(options: ClientFactoryOptions = {}): ClientF
       clientId: credentials.clientId,
       clientSecret: credentials.clientSecret,
       shopCode: credentials.shopCode,
-      tokenStore: options.tokenCache ? createKvTokenStore(options.tokenCache, { tenantId: tenant.tenantId, env }) : undefined,
+      tokenStore: options.tokenCache
+        ? createKvTokenStore(options.tokenCache, { tenantId: tenant.tenantId, env })
+        : isolateTokenStore,
       logger: options.logger,
       fetch: options.fetch,
       maxAttempts: options.maxAttempts,

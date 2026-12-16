@@ -35,11 +35,35 @@ function methodNotAllowed(allow: string): Response {
   return errorResponse(error.toBody(), { Allow: allow })
 }
 
-async function readInput(request: Request): Promise<unknown> {
-  const text = await request.text()
-  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
-    throw new ToolError('payload_too_large', 'The request is too large. Tool inputs must stay under 64 KB.')
+const TOO_LARGE = 'The request is too large. Tool inputs must stay under 64 KB.'
+
+/** Read the body, counting bytes as they arrive; stop and cancel past the limit. */
+async function readBody(request: Request): Promise<string> {
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel()
+      throw new ToolError('payload_too_large', TOO_LARGE)
+    }
+    chunks.push(value)
   }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(bytes)
+}
+
+async function readInput(request: Request): Promise<unknown> {
+  const text = await readBody(request)
   if (text.trim().length === 0) return {}
   try {
     return JSON.parse(text)

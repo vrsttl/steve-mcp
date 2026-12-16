@@ -168,7 +168,7 @@ export async function fetchPage<T>(
 ): Promise<Page<T>> {
   const { page, pageSize } = input.cursor ? decodeCursor(input.cursor) : { page: 1, pageSize: input.limit }
   const result = await notFoundAsUndefined(() => call(page, pageSize))
-  const rows = result?.response.status === 404 ? [] : rowsOf(result?.data)
+  const rows = result === undefined || result.response.status === 404 ? [] : rowsOf(requireData(result.data))
   const out: Page<T> = { rows }
   if (rows.length >= pageSize) out.next = encodeCursor({ page: page + 1, pageSize })
   return out

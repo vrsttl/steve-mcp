@@ -39,20 +39,20 @@ interface Entry {
 export function createBudgetTracker(): BudgetTracker {
   const entries = new Map<string, Entry[]>()
   const keyOf = (tenantId: string, env: SteveEnv) => `${env}\u0000${tenantId}`
+  const liveEntries = (key: string, now: number) => {
+    const live = (entries.get(key) ?? []).filter((e) => e.at > now - BUDGET_WINDOW_MS)
+    entries.set(key, live)
+    return live
+  }
 
   return {
     record(tenantId, env, counts, at = Date.now()) {
       const positive = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0))
       if (Object.keys(positive).length === 0) return
-      const key = keyOf(tenantId, env)
-      const list = entries.get(key) ?? []
-      list.push({ at, counts: positive })
-      entries.set(key, list)
+      liveEntries(keyOf(tenantId, env), at).push({ at, counts: positive })
     },
     usage(tenantId, env, now = Date.now()) {
-      const key = keyOf(tenantId, env)
-      const live = (entries.get(key) ?? []).filter((e) => e.at > now - BUDGET_WINDOW_MS)
-      entries.set(key, live)
+      const live = liveEntries(keyOf(tenantId, env), now)
       const byEndpoint: Record<string, number> = {}
       let total = 0
       for (const entry of live) {

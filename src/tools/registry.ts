@@ -11,7 +11,7 @@ import { ToolError, toToolError, type ToolErrorBody } from '../errors.js'
 import { resolveSteveEnv, type Tenant } from '../tenant.js'
 import { apiBudgetStatus } from './budget-status.js'
 import { deliveryDocument, deliveryList } from './deliveries.js'
-import { noopAudit, type AuditSink, type ReadClient, type ToolDefinition } from './define.js'
+import { noopAudit, type AuditEvent, type AuditSink, type ReadClient, type ToolDefinition } from './define.js'
 import {
   brandList,
   countryList,
@@ -68,6 +68,15 @@ export interface ToolDeps {
 
 export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: ToolErrorBody }
 
+/** Audit is best effort: a failing sink must not change the tool outcome. */
+async function safeAudit(audit: AuditSink, event: AuditEvent): Promise<void> {
+  try {
+    await audit(event)
+  } catch {
+    // Deliberately ignored; the audit sink reports its own failures.
+  }
+}
+
 /** Run one tool for one tenant. Never throws: failures come back as `{ ok: false, error }`. */
 export async function runTool(
   name: string,
@@ -95,11 +104,11 @@ export async function runTool(
     } finally {
       budget.record(tenantId, steveEnv, steve.requestCounts())
     }
-    await audit({ tool: name, tenantId, env: steveEnv, ok: true })
+    await safeAudit(audit, { tool: name, tenantId, env: steveEnv, ok: true })
     return { ok: true, result }
   } catch (err) {
     const error = toToolError(err)
-    await audit({ tool: name, tenantId, env, ok: false, code: error.code })
+    await safeAudit(audit, { tool: name, tenantId, env, ok: false, code: error.code })
     return { ok: false, error: error.toBody() }
   }
 }
