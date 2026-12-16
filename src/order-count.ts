@@ -12,7 +12,7 @@ import type { SteveEnv } from '@vrsttl/steve-api-client'
 
 import { DAY_MS, utcDay } from './budget.js'
 import type { Tenant } from './tenant.js'
-import { notFoundAsUndefined } from './tools/common.js'
+import { notFoundAsUndefined, steveTimestamp } from './tools/common.js'
 import type { ReadClient } from './tools/define.js'
 
 export const ORDER_WINDOW_DAYS = 14
@@ -46,7 +46,7 @@ export async function countRecentOrders(steve: ReadClient, now: number): Promise
       params: {
         query: {
           'filter[shopCode]': steve.shopCode,
-          'filter[orderDateFrom]': new Date(now - ORDER_WINDOW_DAYS * DAY_MS).toISOString(),
+          'filter[orderDateFrom]': steveTimestamp(now - ORDER_WINDOW_DAYS * DAY_MS),
           paginationMode: 'totalCount',
           pageSize: 1,
         },

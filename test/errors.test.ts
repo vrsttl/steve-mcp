@@ -46,17 +46,60 @@ describe('toToolError', () => {
     expect(toToolError(new SteveValidationError('x', { reason: 'invalid_page_size' })).code).toBe('invalid_input')
   })
 
-  it('maps a rejected request without leaking the Steve response body', () => {
+  it("maps a rejected request to Steve's error codes and messages, without the rest of the body", () => {
     const err = new SteveValidationError('HTTP 422: {"street":"Secret Street 1"}', {
       reason: 'steve_4xx',
       httpStatus: 422,
-      steveResponseBody: { errors: [{ code: 'X', message: 'Secret Street 1' }] },
+      steveResponseBody: {
+        errors: [{ code: 'DATA_INVALID', message: 'The zip code is not valid.', references: { street: 'Secret Street 1' } }],
+        street: 'Secret Street 1',
+      },
     })
     const mapped = toToolError(err)
     expect(mapped.code).toBe('steve_rejected_request')
-    expect(mapped.details).toEqual({ httpStatus: 422 })
+    expect(mapped.message).toBe('Steve rejected the request (HTTP 422): DATA_INVALID: The zip code is not valid.')
+    expect(mapped.details).toEqual({
+      httpStatus: 422,
+      steveErrors: [{ code: 'DATA_INVALID', message: 'The zip code is not valid.' }],
+    })
     expect(JSON.stringify(mapped.toBody())).not.toContain('Secret Street')
-    expect(mapped.message).toContain('HTTP 422')
+  })
+
+  it('keeps the generic hint when the body has no usable errors list', () => {
+    for (const body of [undefined, null, 'oops', { errors: 'nope' }, { errors: [null, 5, {}, { code: '  ', message: 7 }] }]) {
+      const mapped = toToolError(new SteveValidationError('x', { reason: 'steve_4xx', httpStatus: 400, steveResponseBody: body }))
+      expect(mapped.message).toBe('Steve rejected the request (HTTP 400). Check the values you entered.')
+      expect(mapped.details).toEqual({ httpStatus: 400 })
+    }
+  })
+
+  it('shows an error with only a code or only a message, at most five, each cut to 200 characters', () => {
+    const long = 'm'.repeat(250)
+    const errors = [{ code: 'ONLY_CODE' }, { message: 'Only a message.' }, { code: 'C3', message: long }, { code: 'C4' }, { code: 'C5' }, { code: 'C6' }]
+    const mapped = toToolError(
+      new SteveValidationError('x', { reason: 'steve_4xx', httpStatus: 400, steveResponseBody: { errors } }),
+    )
+    expect(mapped.details).toEqual({
+      httpStatus: 400,
+      steveErrors: [
+        { code: 'ONLY_CODE' },
+        { message: 'Only a message.' },
+        { code: 'C3', message: 'm'.repeat(200) },
+        { code: 'C4' },
+        { code: 'C5' },
+      ],
+    })
+    expect(mapped.message).toBe(
+      `Steve rejected the request (HTTP 400): ONLY_CODE; Only a message.; C3: ${'m'.repeat(200)}; C4; C5`,
+    )
+  })
+
+  it("shows Steve's errors when the status is unknown", () => {
+    const mapped = toToolError(
+      new SteveValidationError('x', { reason: 'steve_4xx', steveResponseBody: { errors: [{ code: 'DATA_INVALID' }] } }),
+    )
+    expect(mapped.message).toBe('Steve rejected the request: DATA_INVALID')
+    expect(mapped.details).toEqual({ steveErrors: [{ code: 'DATA_INVALID' }] })
   })
 
   it('maps a rejected request without a status', () => {

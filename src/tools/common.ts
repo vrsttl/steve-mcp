@@ -68,10 +68,26 @@ export function codeListField(description: string, max = 100) {
   return z.array(z.string().trim().min(1).max(100)).min(1).max(max).describe(description)
 }
 
-/** A bare date becomes the start (or end) of that day in UTC; a date-time passes through. */
+const DATE_TIME_PARTS = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/
+
+/**
+ * Steve's date-time filters accept exactly Y-m-d\TH:i:sP (PHP): seconds, no
+ * fraction, a numeric offset. "Z", a fraction or missing seconds get HTTP 400.
+ * A bare date becomes the start (or end) of that day in UTC; a date-time keeps
+ * its wall time and offset, with "Z" written as +00:00.
+ */
 export function toDateTime(value: string | undefined, endOfDay: boolean): string | undefined {
-  if (value === undefined || value.length !== 10) return value
-  return `${value}T${endOfDay ? '23:59:59' : '00:00:00'}Z`
+  if (value === undefined) return undefined
+  if (value.length === 10) return `${value}T${endOfDay ? '23:59:59' : '00:00:00'}+00:00`
+  const parts = DATE_TIME_PARTS.exec(value)
+  if (!parts) return value
+  const [, date, hoursMinutes, seconds = '00', offset] = parts
+  return `${date}T${hoursMinutes}:${seconds}${offset === 'Z' ? '+00:00' : offset}`
+}
+
+/** An instant as a Steve date-time filter value, in UTC. */
+export function steveTimestamp(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 19)}+00:00`
 }
 
 export function joinList(values: readonly string[] | undefined): string | undefined {

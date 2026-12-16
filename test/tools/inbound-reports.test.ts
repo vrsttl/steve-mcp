@@ -25,8 +25,8 @@ describe('inbound_delivery_list', () => {
       'filter[search]': 'Effeuno',
       'filter[expectedDeliveryDateFrom]': '2026-12-01',
       'filter[expectedDeliveryDateTo]': '2026-12-31',
-      'filter[createDateFrom]': '2026-11-01T00:00:00Z',
-      'filter[createDateTo]': '2026-11-30T12:00:00Z',
+      'filter[createDateFrom]': '2026-11-01T00:00:00+00:00',
+      'filter[createDateTo]': '2026-11-30T12:00:00+00:00',
       page: '1',
       pageSize: '20',
     })

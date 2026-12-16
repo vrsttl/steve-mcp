@@ -6,7 +6,7 @@ import { createClientFactory } from '../src/steve-client.js'
 import type { Tenant } from '../src/tenant.js'
 import { sandboxOnlyTenant } from './fixtures/tenant.fixture.js'
 import { SqliteD1 } from './helpers/d1.js'
-import { json, query, steveGet, useMsw } from './helpers/steve.js'
+import { json, query, rawQuery, steveGet, useMsw } from './helpers/steve.js'
 
 useMsw()
 
@@ -28,10 +28,11 @@ describe('countRecentOrders', () => {
     expect(await countRecentOrders(steve(), T0)).toBe(42)
     expect(query(urls[0])).toEqual({
       'filter[shopCode]': 'SBSHOP',
-      'filter[orderDateFrom]': new Date(T0 - 14 * DAY_MS).toISOString(),
+      'filter[orderDateFrom]': '2026-12-02T09:00:00+00:00',
       paginationMode: 'totalCount',
       pageSize: '1',
     })
+    expect(rawQuery(urls[0])['filter[orderDateFrom]']).toBe('2026-12-02T09%3A00%3A00%2B00%3A00')
   })
 
   it('reads a 404 as no orders', async () => {
