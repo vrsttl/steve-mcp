@@ -32,6 +32,10 @@ Read tools only. Multi-tenant: each account signs in by email, stores its own St
   - A grant stores only `{ tenantId, userId }`. Every request checks that the user still belongs to that tenant and loads the tenant fresh from D1. The client cannot name a tenant.
 - **REST.** API keys created on the settings page, shown once, stored as SHA-256 hashes.
 - **Secrets.** Steve credentials (D1) and cached Steve access tokens (KV) are encrypted with AES-GCM. Each tenant has its own keys, derived from `MASTER_KEY` with HKDF. Credentials are checked against Steve (token plus `GET /shop`) before they are saved.
+- **Limits.** Over a limit the answer is 429 with `Retry-After`; no email is sent and Steve is not called. The warning log names the limiter only, never the email or the IP.
+  - Sign-in emails (`/login`, `/authorize`): 10 per minute per client IP (Rate Limiting binding `SIGNIN_IP_LIMITER`), 3 per 15 minutes per address and IP, and 10 per hour per address from any IP (both counted in D1). IPs are kept only as an HMAC under a key derived from `MASTER_KEY`; requests without `CF-Connecting-IP` share one allowance.
+  - Saving Steve credentials: 5 per minute per tenant (`CREDENTIAL_SAVE_LIMITER`).
+  - Rate Limiting bindings count per Cloudflare location and are approximate.
 
 ## Budget
 
