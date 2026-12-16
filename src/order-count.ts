@@ -1,8 +1,9 @@
 /**
  * Orders per 14 days, which raise the Steve request cap by 100 each.
  *
- * A manual override wins. Otherwise Steve is asked with one date-filtered
- * `GET /order` (page size 1, total count on).
+ * STEVE_ORDERS_PER_14D wins. Otherwise Steve is asked with one date-filtered
+ * `GET /order` (page size 1, total count on), once per process and
+ * environment, the first time the budget is asked for.
  */
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
@@ -16,12 +17,10 @@ export const ORDER_WINDOW_DAYS = 14
 
 export interface OrdersEstimate {
   count: number
-  /** override: set by hand; steve: counted by Steve; none: unknown, counted as 0. */
+  /** override: STEVE_ORDERS_PER_14D; steve: counted by Steve; none: unknown, counted as 0. */
   source: 'override' | 'steve' | 'none'
   /** When Steve counted it (source steve). */
   countedAt?: string
-  /** The count is older than today because today's refresh failed or is running. */
-  stale?: boolean
 }
 
 export type OrderCounter = (tenant: Tenant, env: SteveEnv, steve: ReadClient) => Promise<OrdersEstimate>
@@ -33,7 +32,7 @@ function fromOverride(tenant: Tenant): OrdersEstimate | undefined {
 
 const NONE: OrdersEstimate = { count: 0, source: 'none' }
 
-/** Without a database: the override, else unknown. */
+/** Never asks Steve: the override, else unknown. */
 export const overrideOnlyCounter: OrderCounter = async (tenant) => fromOverride(tenant) ?? NONE
 
 /** Ask Steve how many orders were placed in the last 14 days. */
@@ -56,4 +55,31 @@ export async function countRecentOrders(steve: ReadClient, now: number): Promise
     throw new Error('Steve did not return an order total')
   }
   return total
+}
+
+/**
+ * Asks Steve at most once per environment for the life of this process.
+ * Parallel callers share the one request; a failed count is not kept, so the
+ * next call asks again (and is unknown, counted as 0, meanwhile).
+ */
+export function createSessionOrderCounter(now: () => number = Date.now): OrderCounter {
+  const counts = new Map<SteveEnv, Promise<OrdersEstimate>>()
+  return async (tenant, env, steve) => {
+    const override = fromOverride(tenant)
+    if (override) return override
+    let pending = counts.get(env)
+    if (!pending) {
+      const at = now()
+      pending = countRecentOrders(steve, at).then(
+        (count): OrdersEstimate => ({ count, source: 'steve', countedAt: new Date(at).toISOString() }),
+      )
+      counts.set(env, pending)
+    }
+    try {
+      return await pending
+    } catch {
+      if (counts.get(env) === pending) counts.delete(env)
+      return NONE
+    }
+  }
 }

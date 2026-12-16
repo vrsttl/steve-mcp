@@ -4,17 +4,20 @@ import { BUDGET_WINDOW_DAYS, budgetCap } from '../budget.js'
 import { envField } from './common.js'
 import { defineTool } from './define.js'
 
+const SESSION_NOTE =
+  'Counts only the requests this steve-mcp process made since it started (this session). Restarting the app starts again at zero, and requests made with the same Steve credentials by other apps or earlier sessions are not included.'
+
 const ORDER_SOURCE_NOTE = {
-  override: 'The order count is the number set by hand in settings.',
-  steve: 'The order count comes from Steve and is refreshed once a day.',
-  none: 'The order count is not known yet, so the cap assumes no orders. Set it in settings if you know it.',
+  override: 'The order count is the number set in STEVE_ORDERS_PER_14D.',
+  steve: 'Steve counted the orders once, when first needed in this session. Set STEVE_ORDERS_PER_14D to use your own number.',
+  none: 'The order count is not known yet, so the cap assumes no orders. Set STEVE_ORDERS_PER_14D if you know it.',
 } as const
 
 export const apiBudgetStatus = defineTool({
   name: 'api_budget_status',
   title: 'Steve request budget',
   description:
-    'Shows how many Steve API requests this account made through this server in the last 14 days, against its limit (about 10 000 plus 100 per order in the same 14 days). Requests made with the same Steve credentials by other apps are not included. Use it before large lookups.',
+    'Shows how many Steve API requests steve-mcp made in this session (since the app started), against the 14-day limit (about 10 000 plus 100 per order in the same 14 days). Earlier sessions and other apps using the same Steve credentials are not included. Use it before large lookups.',
   inputSchema: z.object({ env: envField }),
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async handler(ctx) {
@@ -31,10 +34,10 @@ export const apiBudgetStatus = defineTool({
       remaining: Math.max(0, cap - usage.total),
       percentUsed: Math.round((usage.total / cap) * 1000) / 10,
       byEndpoint: usage.byEndpoint,
-      note: `Counts requests this server made for this account; other apps using the same Steve credentials are not included. ${ORDER_SOURCE_NOTE[orders.source]}`,
+      scope: 'session',
+      note: `${SESSION_NOTE} ${ORDER_SOURCE_NOTE[orders.source]}`,
     }
     if (orders.countedAt !== undefined) answer.ordersCountedAt = orders.countedAt
-    if (orders.stale) answer.ordersStale = true
     if (usage.since !== undefined) answer.countedSince = usage.since
     return answer
   },

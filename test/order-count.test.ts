@@ -84,7 +84,8 @@ describe('createSessionOrderCounter', () => {
   it('reports an unknown count after a failure and asks again on the next call', async () => {
     const counter = createSessionOrderCounter()
     steveGet('/order', () => json({ pagination: {} }))
-    expect(await counter(tenant, 'sandbox', steve())).toEqual({ count: 0, source: 'none' })
+    const failed = await Promise.all([counter(tenant, 'sandbox', steve()), counter(tenant, 'sandbox', steve())])
+    expect(failed).toEqual([{ count: 0, source: 'none' }, { count: 0, source: 'none' }])
     const urls = steveGet('/order', () => total(6))
     expect((await counter(tenant, 'sandbox', steve())).count).toBe(6)
     expect(urls).toHaveLength(1)
