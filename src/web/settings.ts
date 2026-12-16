@@ -10,6 +10,7 @@ import type { SteveEnv } from '@vrsttl/steve-api-client'
 
 import { budgetCap } from '../budget.js'
 import { deleteTenantTokens } from '../kv-token-store.js'
+import { errorKind } from '../logger.js'
 import { peekOrderCount, type OrdersEstimate } from '../order-count.js'
 import { TOO_MANY_ATTEMPTS, rateLimited, withinLimit } from '../rate-limit.js'
 import type { Services } from '../services.js'
@@ -178,6 +179,15 @@ function envField(form: FormData): SteveEnv | undefined {
   return value === 'sandbox' || value === 'prod' ? value : undefined
 }
 
+/** A side step that must not decide the answer: a failure is logged (error kind only) and skipped. */
+async function bestEffort(event: string, step: () => Promise<unknown>): Promise<void> {
+  try {
+    await step()
+  } catch (err) {
+    console.warn(JSON.stringify({ level: 'warn', event, errorKind: errorKind(err) }))
+  }
+}
+
 async function saveCredentialsAction(s: Services, user: User, session: Session, form: FormData): Promise<Response> {
   const env = envField(form)
   const clientId = field(form, 'clientId')
@@ -192,13 +202,13 @@ async function saveCredentialsAction(s: Services, user: User, session: Session, 
   }
   const credentials: SteveCredentials = { clientId, clientSecret, shopCode }
   const check = await checkSteveCredentials(env, credentials)
-  await s.budget.record(user.tenantId, env, check.counts, s.now())
+  await bestEffort('budget.record_failed', () => s.budget.record(user.tenantId, env, check.counts, s.now()))
   if (!check.ok) {
     return dashboard(s, user, session, { kind: 'error', html: `Not saved. ${escapeHtml(check.message)}` }, 400)
   }
   await saveCredentials(s.db, s.keyring, user.tenantId, env, credentials, s.now())
   // Old tokens are keyed by the old secret and never read again; this only frees the space.
-  await deleteTenantTokens(s.env.TOKEN_CACHE, user.tenantId)
+  await bestEffort('token_cache.clear_failed', () => deleteTenantTokens(s.env.TOKEN_CACHE, user.tenantId))
   return dashboard(s, user, session, { kind: 'ok', html: 'Checked with Steve and saved.' })
 }
 
