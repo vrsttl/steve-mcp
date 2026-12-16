@@ -11,6 +11,7 @@ import type { SteveEnv } from '@vrsttl/steve-api-client'
 import { budgetCap } from '../budget.js'
 import { deleteTenantTokens } from '../kv-token-store.js'
 import { peekOrderCount, type OrdersEstimate } from '../order-count.js'
+import { TOO_MANY_ATTEMPTS, rateLimited, withinLimit } from '../rate-limit.js'
 import type { Services } from '../services.js'
 import { checkSteveCredentials } from '../steve-check.js'
 import { apiKeyName, createApiKey, listApiKeys, revokeApiKey } from '../store/api-keys.js'
@@ -182,6 +183,10 @@ async function saveCredentialsAction(s: Services, user: User, session: Session, 
   const shopCode = field(form, 'shopCode')
   if (!env || !clientId || !clientSecret || !shopCode) {
     return dashboard(s, user, session, { kind: 'error', html: 'Fill in the client id, the client secret and the shop code.' }, 400)
+  }
+  // Each check calls Steve from our shared egress: cap it per tenant before any call.
+  if (!(await withinLimit(s.env.CREDENTIAL_SAVE_LIMITER, user.tenantId))) {
+    return rateLimited('CREDENTIAL_SAVE_LIMITER', TOO_MANY_ATTEMPTS)
   }
   const credentials: SteveCredentials = { clientId, clientSecret, shopCode }
   const check = await checkSteveCredentials(env, credentials)

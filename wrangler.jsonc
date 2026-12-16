@@ -37,7 +37,9 @@
   // namespace_id must be unique in the account; nothing to create before deploy.
   "ratelimits": [
     // Sign-in emails per client IP (HMAC of CF-Connecting-IP).
-    { "name": "SIGNIN_IP_LIMITER", "namespace_id": "52001", "simple": { "limit": 10, "period": 60 } }
+    { "name": "SIGNIN_IP_LIMITER", "namespace_id": "52001", "simple": { "limit": 10, "period": 60 } },
+    // Steve credential checks on /settings per tenant (each calls Steve's token endpoint and GET /shop).
+    { "name": "CREDENTIAL_SAVE_LIMITER", "namespace_id": "52002", "simple": { "limit": 5, "period": 60 } }
   ],
   "kv_namespaces": [
     // Steve access tokens, AES-GCM encrypted per tenant.
