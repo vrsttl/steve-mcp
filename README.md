@@ -156,7 +156,7 @@ claude mcp add --scope user --transport stdio \
 }
 ```
 
-VS Code's reference now calls this format the one for its "Local" harness and recommends `~/.copilot/mcp-config.json` (`mcpServers` shape, no `${input:...}`) for new Copilot setups.
+This format, and `${input:...}` in particular, works only in VS Code's "Local" harness: select it in the chat session. VS Code's reference recommends `~/.copilot/mcp-config.json` (`mcpServers` shape) for new Copilot harness setups, which does not support `${input:...}`; we have not checked how that file references environment variables.
 
 ### Gemini CLI
 

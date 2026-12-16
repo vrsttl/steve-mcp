@@ -5,7 +5,7 @@
 //   pnpm build
 //   STEVE_CLIENT_ID=... STEVE_CLIENT_SECRET=... STEVE_SHOP_CODE=... node scripts/smoke.mjs
 //
-// Uses the sandbox unless STEVE_ENV=prod is set; prefer the sandbox.
+// Uses the sandbox unless STEVE_ENV=prod is set explicitly; prefer the sandbox.
 
 import { fileURLToPath } from 'node:url'
 
@@ -14,6 +14,8 @@ import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotoc
 
 const bin = fileURLToPath(new URL('../dist/steve-mcp.js', import.meta.url))
 const steveVars = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('STEVE_')))
+// The calls name no env, so pin the default to the sandbox unless prod is asked for explicitly.
+if (steveVars.STEVE_ENV?.trim() !== 'prod') steveVars.STEVE_ENV = 'sandbox'
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
 
 const calls = [
