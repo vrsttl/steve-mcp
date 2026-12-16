@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { sha256Hex } from '../../src/crypto.js'
 import {
   MAGIC_LINK_EMAIL_WINDOW_MS,
+  MAGIC_LINK_MAX_PER_EMAIL,
+  MAGIC_LINK_MAX_PER_EMAIL_AND_IP,
   MAGIC_LINK_TTL_MS,
   consumeMagicLink,
   createMagicLink,
@@ -92,6 +94,23 @@ describe('magic links', () => {
     expect(MAGIC_LINK_EMAIL_WINDOW_MS).toBe(60 * 60 * 1000)
     expect(await linksForEmail(d1.asD1(), 'a@example.com', T0)).toEqual({ count: 2, oldest: T0 - MAGIC_LINK_EMAIL_WINDOW_MS + 1000 })
     expect(await linksForEmail(d1.asD1(), 'c@example.com', T0)).toEqual({ count: 0, oldest: null })
+  })
+
+  it('refuses a link, without storing it, once the address and IP window is full', async () => {
+    const d1 = new SqliteD1()
+    const link = (ipHash: string) => createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh', ipHash }, T0)
+    for (let i = 0; i < MAGIC_LINK_MAX_PER_EMAIL_AND_IP; i++) expect(await link('ip-a')).toBeTypeOf('string')
+    expect(await link('ip-a')).toBeUndefined()
+    expect(d1.rows('magic_link_tokens')).toHaveLength(MAGIC_LINK_MAX_PER_EMAIL_AND_IP)
+    expect(await link('ip-b')).toBeTypeOf('string')
+  })
+
+  it('refuses a link, without storing it, once the address window is full from any IP', async () => {
+    const d1 = new SqliteD1()
+    const link = (i: number) => createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh', ipHash: `ip-${i}` }, T0)
+    for (let i = 0; i < MAGIC_LINK_MAX_PER_EMAIL; i++) expect(await link(i)).toBeTypeOf('string')
+    expect(await link(99)).toBeUndefined()
+    expect(d1.rows('magic_link_tokens')).toHaveLength(MAGIC_LINK_MAX_PER_EMAIL)
   })
 
   it('uses the current time by default', async () => {

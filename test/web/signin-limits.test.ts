@@ -145,6 +145,19 @@ describe('per-address sign-in limits', () => {
     expect((await login(h.browser('198.51.100.200'), 'someone@example.com')).status).toBe(200)
   })
 
+  it('admits at most 3 links to one address from one IP when the requests run at the same time', async () => {
+    const h = createHarness()
+    const browser = h.browser()
+    let statuses: number[] = []
+    await warnings(async () => {
+      statuses = (await Promise.all(Array.from({ length: 5 }, () => login(browser, 'owner@example.com')))).map((r) => r.status)
+    })
+    expect(statuses.filter((s) => s === 200)).toHaveLength(3)
+    expect(statuses.filter((s) => s === 429)).toHaveLength(2)
+    expect(h.mails).toHaveLength(3)
+    expect(h.d1.rows('magic_link_tokens')).toHaveLength(3)
+  })
+
   it('tells the user to start again from the app when /authorize hits an address limit', async () => {
     const h = createHarness()
     const browser = h.browser()
