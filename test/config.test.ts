@@ -123,7 +123,7 @@ describe('parseConfig errors', () => {
   })
 
   it('refuses an order count override that is not a whole number', () => {
-    for (const value of ['-1', '1.5', 'many']) {
+    for (const value of ['-1', '1.5', 'many', '9007199254740993', '9'.repeat(400)]) {
       expect(configError({ ...singleSandboxEnv, STEVE_ORDERS_PER_14D: value }).message).toMatch(
         /STEVE_ORDERS_PER_14D must be a whole number/,
       )
