@@ -17,53 +17,18 @@ A local Model Context Protocol (MCP) server that gives AI apps read-only tools f
 - Node.js 22 or newer (`node --version`).
 - A Steve API client (client ID, client secret) and your shop code, from niceshops, for the sandbox, production or both.
 
-## Install
+## Quick start: npx
 
-### Option A: npx (any MCP client)
+Every client starts steve-mcp the same way: `"command": "npx", "args": ["-y", "@vrsttl/steve-mcp"]` plus your credentials in `env`. npx downloads the package from the public npm registry; there is nothing to clone or build and no registry setup. (The package is not published yet; this is how it will be installed once it is.)
 
-The package is published to GitHub Packages as `@vrsttl/steve-mcp` and is private, so npm needs a GitHub token with `read:packages`. Add these two lines to `~/.npmrc` once (your user file, not a project file):
-
-```ini
-@vrsttl:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=YOUR_GITHUB_TOKEN
-```
-
-Then MCP clients start the server with `npx -y @vrsttl/steve-mcp` (examples below). To check it by hand:
+To check it by hand:
 
 ```bash
+npx -y @vrsttl/steve-mcp --version
 STEVE_CLIENT_ID=... STEVE_CLIENT_SECRET=... STEVE_SHOP_CODE=... npx -y @vrsttl/steve-mcp
 ```
 
-It prints `steve-mcp: sandbox (shop ...); default sandbox` on stderr and waits for an MCP client on stdin. Press Ctrl+C to stop.
-
-### Option B: Claude Desktop extension (.mcpb)
-
-1. Get `steve-mcp.mcpb` (CI builds it on every run as the `steve-mcp-mcpb` artifact; build it yourself with `pnpm bundle`).
-2. Double-click it, or drag it into Claude Desktop under Settings > Extensions.
-3. Fill in the sandbox fields, the production fields, or both. Client secrets are `sensitive` fields: masked on entry and, per the MCPB spec, "stored securely" by Claude Desktop (expected to be the OS keychain; not confirmed by us).
-
-The extension needs no npm token and no `~/.npmrc`: the server is inside the file.
-
-## Configuration
-
-| Variable | Required | What |
-|---|---|---|
-| `STEVE_ENV` | no | `sandbox` (default) or `prod`. Names the environment of the unprefixed set below and is the default for tools that do not name one |
-| `STEVE_CLIENT_ID`, `STEVE_CLIENT_SECRET`, `STEVE_SHOP_CODE` | one set | Credentials for `STEVE_ENV` |
-| `STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE` | optional | Sandbox credentials, to serve both environments from one install |
-| `STEVE_PROD_CLIENT_ID`, `STEVE_PROD_CLIENT_SECRET`, `STEVE_PROD_SHOP_CODE` | optional | Production credentials, likewise |
-| `STEVE_ORDERS_PER_14D` | optional | Orders in the last 14 days, for the budget (see Budget) |
-
-Rules:
-
-- At least one complete set (all three values) must be configured, or the server exits at startup with a message on stderr.
-- A set with only some of its three values is an error that names the missing variables (never the values).
-- Do not configure the same environment twice (for example `STEVE_CLIENT_*` with `STEVE_ENV=sandbox` plus `STEVE_SANDBOX_*`).
-- Without `STEVE_ENV`, tools default to the sandbox when it is configured, otherwise production.
-- Every tool takes an optional `env` argument (`sandbox` or `prod`). An environment without credentials is refused with a message naming the variables to set.
-- Empty values count as unset.
-
-## Client setup
+The second command prints `steve-mcp: sandbox (shop ...); default sandbox` on stderr and waits for an MCP client on stdin. Press Ctrl+C to stop.
 
 Each example configures the sandbox only. Add the `STEVE_PROD_*` set (or switch to `STEVE_ENV=prod`) for production. Put real values only in your user-level config, never in a file you commit.
 
@@ -98,7 +63,7 @@ Settings > Developer > Edit Config opens `claude_desktop_config.json` (macOS `~/
 }
 ```
 
-Quit and restart Claude Desktop. Or use the `.mcpb` extension instead (Option B).
+Quit and restart Claude Desktop. Or use the one-click extension (see below).
 
 ### Claude Code
 
@@ -195,6 +160,35 @@ STEVE_CLIENT_SECRET = "your-client-secret"
 STEVE_SHOP_CODE = "YOURSHOP"
 ```
 
+## Configuration
+
+| Variable | Required | What |
+|---|---|---|
+| `STEVE_ENV` | no | `sandbox` (default) or `prod`. Names the environment of the unprefixed set below and is the default for tools that do not name one |
+| `STEVE_CLIENT_ID`, `STEVE_CLIENT_SECRET`, `STEVE_SHOP_CODE` | one set | Credentials for `STEVE_ENV` |
+| `STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE` | optional | Sandbox credentials, to serve both environments from one install |
+| `STEVE_PROD_CLIENT_ID`, `STEVE_PROD_CLIENT_SECRET`, `STEVE_PROD_SHOP_CODE` | optional | Production credentials, likewise |
+| `STEVE_ORDERS_PER_14D` | optional | Orders in the last 14 days, for the budget (see Budget) |
+
+Rules:
+
+- At least one complete set (all three values) must be configured, or the server exits at startup with a message on stderr.
+- A set with only some of its three values is an error that names the missing variables (never the values).
+- Do not configure the same environment twice (for example `STEVE_CLIENT_*` with `STEVE_ENV=sandbox` plus `STEVE_SANDBOX_*`).
+- Without `STEVE_ENV`, tools default to the sandbox when it is configured, otherwise production.
+- Every tool takes an optional `env` argument (`sandbox` or `prod`). An environment without credentials is refused with a message naming the variables to set.
+- Empty values count as unset.
+
+## One-click for Claude Desktop (.mcpb)
+
+An alternative to the npx setup, for Claude Desktop only.
+
+1. Get `steve-mcp.mcpb` (CI builds it on every run as the `steve-mcp-mcpb` artifact; build it yourself with `pnpm bundle`).
+2. Double-click it, or drag it into Claude Desktop under Settings > Extensions.
+3. Fill in the sandbox fields, the production fields, or both. Client secrets are `sensitive` fields: masked on entry and, per the MCPB spec, "stored securely" by Claude Desktop (expected to be the OS keychain; not confirmed by us).
+
+The server is inside the file, so it needs no npx or internet access to npm.
+
 ## Tools
 
 All are read-only. Each takes an optional `env` (`sandbox` or `prod`); without it the default environment is used (see Configuration). List tools read one Steve page per call (`limit` 1 to 100, default 20) and return a `next` cursor.
@@ -238,7 +232,7 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 | `No Steve credentials are configured` | Set one full set: `STEVE_CLIENT_ID`, `STEVE_CLIENT_SECRET`, `STEVE_SHOP_CODE`. |
 | `Incomplete Steve credentials: also set ...` | Add the named variable; a set needs all three values. |
 | `needs Node.js 22 or newer` | Update Node.js. MCP apps use the `node`/`npx` on their PATH, which may differ from your terminal's. |
-| `npm error 401` or `404` from npx | The `~/.npmrc` lines are missing or the token lacks `read:packages`. Run `npm view @vrsttl/steve-mcp version` to test. |
+| `npm error 404` from npx | The package name is wrong or not published yet. Run `npm view @vrsttl/steve-mcp version` to check. |
 | Tool error `no_credentials` | The tool asked for an environment you did not configure. Add its set and restart the app, or leave `env` empty. |
 | Tool error `steve_auth_failed` | Steve rejected the client ID or secret for that environment. Sandbox and production use different credentials. |
 | Tool error `steve_rate_limited` | Wait for the time given in `retryAfterSeconds`, and check `api_budget_status`. |
@@ -246,13 +240,14 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 
 ## Development
 
-Requires Node 22+ and pnpm 10. `@vrsttl/steve-api-client` comes from GitHub Packages: export a token with `read:packages` as `NODE_AUTH_TOKEN` before `pnpm install`.
+Requires Node 22+ and pnpm 10. Only development needs GitHub Packages: `@vrsttl/steve-api-client` comes from there, so export a token with `read:packages` as `NODE_AUTH_TOKEN` before `pnpm install`. The build bundles it (and every other dependency) into `dist/steve-mcp.js`, so the published package installs from the public npm registry alone; `pnpm check:pack` proves that by installing the packed tarball with no npm config or token.
 
 ```bash
 pnpm install
 pnpm typecheck
 pnpm test:coverage   # unit tests and a stdio end-to-end test, 100% coverage
 pnpm build           # dist/steve-mcp.js, one esbuild bundle with every dependency inside
+pnpm check:pack      # install the packed tarball with no .npmrc or token, run --version
 pnpm bundle          # steve-mcp.mcpb from mcpb/manifest.json (validated with mcpb validate)
 ```
 
