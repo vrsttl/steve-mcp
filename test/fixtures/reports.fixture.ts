@@ -1,0 +1,33 @@
+export const movementRows = [
+  {
+    productNumber: 'effeuno-n3',
+    productTitle: 'Oven N3',
+    stockStart: 1,
+    stockEnd: 5,
+    stockAdded: 6,
+    stockSubtracted: 2,
+    stockSubtractedExternal: 0,
+    stockCorrected: 0,
+    stockUsedForOwnPurposes: 0,
+    stockReturned: 0,
+    stockReturnedExternal: 0,
+    movementEntries: [{ typeCode: 'added', stock: 6 }, { typeCode: 'subtracted', stock: 2 }],
+  },
+  { productNumber: 'bare', movementEntries: null },
+]
+
+export const clearingRows = [
+  { orderNumber: 'A1B2C3', shopOrderId: 77, deliveryZipCode: '8082', deliveryCountryCode: 'AT' },
+]
+
+export const quoteRowsFixture = [
+  { deliveryServiceCode: 'DACHSER', countryCode: 'AT', price: [{ value: 44.39, currency: 'EUR' }] },
+  { deliveryServiceCode: 'FEDEX', countryCode: 'AT', price: [{ value: 51.47, currency: 'EUR' }] },
+  { deliveryServiceCode: 'POST', countryCode: 'AT', price: [{ value: 9.9, currency: 'EUR' }] },
+  { deliveryServiceCode: 'NOPRICE', countryCode: 'AT', price: null },
+]
+
+export const carrierRows = [
+  { code: 'DACHSER', name: 'Dachser' },
+  { code: 'POST', name: 'Austrian Post' },
+]
