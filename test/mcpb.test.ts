@@ -47,6 +47,11 @@ describe('mcpb/manifest.json', () => {
     })
   })
 
+  it('ships the MIT licence text inside the packed bundle directory', () => {
+    const text = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
+    expect(text('../mcpb/LICENSE')).toBe(text('../LICENSE'))
+  })
+
   it('lists every registry tool', () => {
     expect(manifest.tools.map((t: { name: string }) => t.name)).toEqual(TOOLS.map((t) => t.name))
   })

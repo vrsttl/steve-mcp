@@ -71,6 +71,15 @@ describe('createServer', () => {
     expect(budget).toMatchObject({ scope: 'session', ordersSource: 'steve', ordersPer14Days: 3, cap: 10_300 })
     expect(budget.byEndpoint).toMatchObject({ 'GET /delivery-service': 1 })
   })
+
+  it('says the session count covers only the last 14 days, in the note and the tool description', async () => {
+    steveGet('/order', () => json({ pagination: { totalCount: 0 }, data: [] }))
+    const client = await connect()
+    const budget = payload(await client.callTool({ name: 'api_budget_status', arguments: {} }))
+    expect(budget.note).toContain('within the last 14 days')
+    const { tools } = await client.listTools()
+    expect(tools.find((t) => t.name === 'api_budget_status')?.description).toContain('within the last 14 days')
+  })
 })
 
 describe('main', () => {
