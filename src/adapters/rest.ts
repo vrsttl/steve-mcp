@@ -101,5 +101,5 @@ export async function handleRest(request: Request, deps: RestDeps): Promise<Resp
     { tenant, createClient: deps.createClient, audit: deps.audit, budget: deps.budget },
     tools,
   )
-  return outcome.ok ? Response.json({ result: outcome.result }) : errorResponse(outcome.error)
+  return outcome.ok ? Response.json({ env: outcome.env, result: outcome.result }) : errorResponse(outcome.error)
 }

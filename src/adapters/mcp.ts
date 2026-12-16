@@ -21,7 +21,11 @@ export function toCallToolResult(outcome: ToolOutcome): CallToolResult {
       content: [
         {
           type: 'text',
-          text: JSON.stringify({ ...rest, file: { name: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes } }),
+          text: JSON.stringify({
+            env: outcome.env,
+            ...rest,
+            file: { name: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes },
+          }),
         },
         {
           type: 'resource',
@@ -34,7 +38,7 @@ export function toCallToolResult(outcome: ToolOutcome): CallToolResult {
       ],
     }
   }
-  return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+  return { content: [{ type: 'text', text: JSON.stringify({ env: outcome.env, ...(result as Record<string, unknown>) }) }] }
 }
 
 /** `getDeps` resolves the tenant for the current session on each call. */

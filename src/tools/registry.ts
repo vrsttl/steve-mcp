@@ -66,7 +66,8 @@ export interface ToolDeps {
   budget?: BudgetTracker
 }
 
-export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: ToolErrorBody }
+/** On success, `env` names the Steve environment that answered. */
+export type ToolOutcome = { ok: true; env: SteveEnv; result: unknown } | { ok: false; error: ToolErrorBody }
 
 /** Audit is best effort: a failing sink must not change the tool outcome. */
 async function safeAudit(audit: AuditSink, event: AuditEvent): Promise<void> {
@@ -105,7 +106,7 @@ export async function runTool(
       budget.record(tenantId, steveEnv, steve.requestCounts())
     }
     await safeAudit(audit, { tool: name, tenantId, env: steveEnv, ok: true })
-    return { ok: true, result }
+    return { ok: true, env: steveEnv, result }
   } catch (err) {
     const error = toToolError(err)
     await safeAudit(audit, { tool: name, tenantId, env, ok: false, code: error.code })

@@ -47,7 +47,14 @@ export function buildOpenApi(tools: readonly ToolDefinition[], serverUrl?: strin
             description: 'The tool answer.',
             content: {
               'application/json': {
-                schema: { type: 'object', required: ['result'], properties: { result: {} } },
+                schema: {
+                  type: 'object',
+                  required: ['env', 'result'],
+                  properties: {
+                    env: { type: 'string', enum: ['sandbox', 'prod'], description: 'The Steve environment that answered.' },
+                    result: {},
+                  },
+                },
               },
             },
           },

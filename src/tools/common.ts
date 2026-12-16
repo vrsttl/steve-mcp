@@ -170,7 +170,7 @@ export async function fetchPage<T>(
   const result = await notFoundAsUndefined(() => call(page, pageSize))
   const rows = result === undefined || result.response.status === 404 ? [] : rowsOf(requireData(result.data))
   const out: Page<T> = { rows }
-  if (rows.length >= pageSize) out.next = encodeCursor({ page: page + 1, pageSize })
+  if (rows.length >= pageSize && page < MAX_PAGE) out.next = encodeCursor({ page: page + 1, pageSize })
   return out
 }
 

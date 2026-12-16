@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import type { Loose } from './common.js'
-import { compact, cursorField, envField, fetchPage, limitField, listAnswer, rowsOf } from './common.js'
+import { compact, cursorField, envField, fetchPage, limitField, listAnswer, requireData, rowsOf } from './common.js'
 import { READ_ONLY, defineTool } from './define.js'
 
 type QuoteLike = Loose<{
@@ -60,11 +60,14 @@ export const deliveryExpenseQuote = defineTool({
         },
       },
     })
-    const quotes = quoteRows(rowsOf(data))
+    const quotes = quoteRows(rowsOf(requireData(data)))
     if (quotes.length === 0) {
       return { count: 0, quotes, message: 'Steve offers no carrier for this parcel and destination.' }
     }
-    return { count: quotes.length, quotes, cheapest: quotes[0] }
+    const answer: Record<string, unknown> = { count: quotes.length, quotes }
+    // Only a quote with a EUR price can be named the cheapest.
+    if (Number.isFinite(eurAmount({ prices: quotes[0].prices ?? [] }))) answer.cheapest = quotes[0]
+    return answer
   },
 })
 

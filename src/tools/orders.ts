@@ -12,6 +12,8 @@ import {
   joinList,
   limitField,
   listAnswer,
+  notFoundAsUndefined,
+  requireData,
   sum,
   toDateTime,
 } from './common.js'
@@ -107,11 +109,9 @@ export function orderDetail(order: OrderLike, includeCustomer: boolean) {
     cancelable: order.cancelable,
     editable: order.editable,
     partialDeliveryPending: order.partialDeliveryPending,
-    shipTo: compact({
-      countryCode: address.countryCode,
-      zipCode: address.zipCode,
-      city: address.city,
-    }),
+    shipTo: includeCustomer
+      ? compact({ countryCode: address.countryCode, zipCode: address.zipCode, city: address.city })
+      : undefined,
     items: (order.orderItems ?? []).map((i) =>
       compact({
         productNumber: i.productNumber,
@@ -153,17 +153,19 @@ export const orderGet = defineTool({
   }),
   annotations: READ_ONLY,
   async handler(ctx, input) {
-    const { data } = await ctx.steve.api.GET('/order/{orderNumber}', {
-      params: { path: { orderNumber: input.orderNumber }, query: { shopCode: ctx.steve.shopCode } },
-    })
-    if (!data) {
+    const result = await notFoundAsUndefined(() =>
+      ctx.steve.api.GET('/order/{orderNumber}', {
+        params: { path: { orderNumber: input.orderNumber }, query: { shopCode: ctx.steve.shopCode } },
+      }),
+    )
+    if (!result || result.response.status === 404) {
       return {
         found: false,
         orderNumber: input.orderNumber,
         message: 'Steve has no order with this number yet. New orders can take a few minutes to appear.',
       }
     }
-    return { found: true, order: orderDetail(data, input.includeCustomer) }
+    return { found: true, order: orderDetail(requireData(result.data), input.includeCustomer) }
   },
 })
 

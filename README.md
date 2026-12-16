@@ -13,7 +13,7 @@ Read tools only. Authentication is a development stand-in (one tenant from Worke
 | Route | What |
 |---|---|
 | `POST /mcp` | MCP over Streamable HTTP (`McpAgent`, one Durable Object per session) |
-| `POST /api/tools/{name}` | Run a tool; JSON body is the input, answer is `{ "result": ... }` or `{ "error": { code, message } }` |
+| `POST /api/tools/{name}` | Run a tool; JSON body is the input, answer is `{ "env": ..., "result": ... }` (`env` is `sandbox` or `prod`, the Steve environment that answered) or `{ "error": { code, message } }` |
 | `GET /api/openapi.json` | OpenAPI 3.1 for the REST routes, generated from the tool schemas |
 | `GET /health` | Liveness |
 
