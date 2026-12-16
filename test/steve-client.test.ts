@@ -18,11 +18,23 @@ describe('createClientFactory', () => {
     const kv = new MemoryKv()
     const keyring = await testKeyring()
     const clientKey = 'prod:a@https://authentication-api.steve.niceshops.com/oauth/token'
-    const kvKey = await kvTokenKey({ tenantId: 't', env: 'prod' }, clientKey)
+    const kvKey = await kvTokenKey({ tenantId: 't', env: 'prod', clientSecret: 'b' }, clientKey)
     const value = await encryptJson(await keyring.tokenKey('t'), { accessToken: 'cached', expiresAt: Date.now() + 3_600_000 }, kvKey)
     await kv.put(kvKey, value)
     const client = createClientFactory({ tokenCache: { kv, keyring } })(tenant, 'prod')
     expect(await client.getAccessToken()).toBe('cached')
+  })
+
+  it('ignores a token cached for a previous client secret of the same client id', async () => {
+    const kv = new MemoryKv()
+    const keyring = await testKeyring()
+    const clientKey = 'prod:a@https://authentication-api.steve.niceshops.com/oauth/token'
+    const kvKey = await kvTokenKey({ tenantId: 't', env: 'prod', clientSecret: 'old' }, clientKey)
+    const value = await encryptJson(await keyring.tokenKey('t'), { accessToken: 'stale', expiresAt: Date.now() + 3_600_000 }, kvKey)
+    await kv.put(kvKey, value)
+    const fetch = async () => Response.json({ access_token: 'fresh', token_type: 'Bearer', expires_in: 3600 })
+    const client = createClientFactory({ tokenCache: { kv, keyring }, fetch })(tenant, 'prod')
+    expect(await client.getAccessToken()).toBe('fresh')
   })
 
   it('refuses an environment the tenant has no credentials for', () => {
