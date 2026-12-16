@@ -6,13 +6,17 @@ A remote Model Context Protocol (MCP) server on Cloudflare Workers that exposes 
 
 ## Status
 
-Read tools only. Multi-tenant: each account signs in by email, stores its own Steve credentials (encrypted) and connects MCP apps with OAuth 2.1. Not deployed yet.
+The hosted multi-tenant server at steve-mcp.pizzamania.store was retired on 2026-12-16. steve-mcp is becoming a local stdio MCP package that each operator runs on their own device with their own niceshops credentials: single-operator, and no credentials are stored by us.
+
+Every tool in this repo is read-only today. Error messages from Steve are shown only to the operator who made the request.
+
+The sections below still describe the retired hosted server and will be rewritten with the local-package conversion.
 
 ## Routes
 
 | Route | What |
 |---|---|
-| `POST /mcp` | MCP over Streamable HTTP (stateless, MCP SDK v2). Needs an OAuth access token with `steve:read` |
+| `POST /mcp` | Retired hosted server only: MCP over Streamable HTTP (stateless, MCP SDK v2). Needs an OAuth access token with `steve:read` |
 | `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-authorization-server` | OAuth discovery (RFC 9728, RFC 8414) |
 | `POST /oauth/register`, `POST /oauth/token`, `GET/POST /authorize` | Dynamic client registration (and Client ID Metadata Documents), token endpoint, consent |
 | `GET/POST /auth/magic` | Emailed sign-in link: GET shows a button, POST signs in |
@@ -66,7 +70,7 @@ All are read-only. Each takes an optional `env` (`sandbox` or `prod`); it defaul
 | `report_clearing_orders` | `GET /report/clearing/orders` |
 | `api_budget_status` | at most one `GET /order` per day for the order count |
 
-Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `unauthorized`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, ...) and a plain message. Tokens and upstream messages are never returned; when Steve rejects a request (`steve_rejected_request`), only its `errors[].code` and `errors[].message` are shown (up to 5, each cut to 200 characters), never the rest of the response body.
+Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `unauthorized`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, ...) and a plain message. Tokens and upstream messages are never returned, with one exception: when Steve rejects a request (`steve_rejected_request`), its `errors[].code` and `errors[].message` are shown (up to 5, each cut to 200 characters), never the rest of the response body.
 
 ## Development
 
