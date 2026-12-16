@@ -33,7 +33,7 @@ const HOSTED_IMPORTS = [
 
 describe('hosted leftovers', () => {
   it('no source or test file imports a removed module or uses Workers bindings', () => {
-    const files = [...filesUnder('src'), ...filesUnder('test')].filter((f) => f.endsWith('.ts') && f !== 'test/leftovers.test.ts')
+    const files = [...filesUnder('src'), ...filesUnder('test')].filter((f) => f.endsWith('.ts') && f !== join('test', 'leftovers.test.ts'))
     for (const file of files) {
       const text = readFileSync(join(ROOT, file), 'utf8')
       const imports = [...text.matchAll(/from '([^']+)'/g)].map((m) => m[1])
