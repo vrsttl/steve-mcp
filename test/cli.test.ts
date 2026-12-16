@@ -17,7 +17,7 @@ describe('cli', () => {
     const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     await import('../src/cli.js')
     const [io] = main.mock.calls[0]
-    expect(io).toMatchObject({ env: process.env, nodeVersion: process.versions.node, serve: serveStdio })
+    expect(io).toMatchObject({ env: process.env, nodeVersion: process.versions.node, serve: serveStdio, argv: process.argv.slice(2) })
     io.stderr('hello')
     expect(write).toHaveBeenCalledWith('hello\n')
     expect(process.exitCode).toBeUndefined()

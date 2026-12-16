@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +13,8 @@ import { SECRET, dualPrefixedEnv, singleSandboxEnv } from './fixtures/config.fix
 import { json, steveGet, useMsw } from './helpers/steve.js'
 
 useMsw()
+
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -84,6 +88,20 @@ describe('main', () => {
     expect(run.lines.join('\n')).not.toContain(SECRET)
     const factory = run.serve.mock.calls[0] as unknown as [() => unknown]
     expect(factory[0]()).toBeDefined()
+  })
+
+  it('prints the version for --version and serves nothing, even without configuration', () => {
+    const lines: string[] = []
+    const serve = vi.fn()
+    const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    expect(main({ env: {}, nodeVersion: '22.13.0', stderr: (l) => lines.push(l), serve, argv: ['--version'] })).toBe(0)
+    expect(write).toHaveBeenCalledWith(`${SERVER_VERSION}\n`)
+    expect(serve).not.toHaveBeenCalled()
+    expect(lines).toEqual([])
+  })
+
+  it('reports the package version', () => {
+    expect(SERVER_VERSION).toBe(pkg.version)
   })
 
   it('fails fast with a readable message when nothing is configured', () => {
