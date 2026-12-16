@@ -21,24 +21,27 @@ export interface TenantSettings {
 export interface Tenant {
   tenantId: string
   credentials: { sandbox?: SteveCredentials; prod?: SteveCredentials }
+  /** Environment used when a call names none (STEVE_ENV). */
+  defaultEnv?: SteveEnv
   settings: TenantSettings
 }
 
 const ENV_LABEL: Record<SteveEnv, string> = { sandbox: 'sandbox (test)', prod: 'production' }
 
 /**
- * Pick the Steve environment for a call: the requested one if the tenant has
- * credentials for it, else sandbox when set up, else prod.
+ * Pick the Steve environment for a call: the requested one if it has
+ * credentials, else the configured default, else sandbox when set up, else prod.
  */
 export function resolveSteveEnv(tenant: Tenant, requested?: SteveEnv): SteveEnv {
   if (requested !== undefined) {
     if (tenant.credentials[requested]) return requested
     throw new ToolError(
       'no_credentials',
-      `This account has no ${ENV_LABEL[requested]} credentials for Steve. Ask an administrator to add them, or leave the environment empty.`,
+      `steve-mcp has no ${ENV_LABEL[requested]} credentials for Steve. Set STEVE_${requested.toUpperCase()}_CLIENT_ID, STEVE_${requested.toUpperCase()}_CLIENT_SECRET and STEVE_${requested.toUpperCase()}_SHOP_CODE and restart the app, or leave the environment empty.`,
     )
   }
+  if (tenant.defaultEnv !== undefined && tenant.credentials[tenant.defaultEnv]) return tenant.defaultEnv
   if (tenant.credentials.sandbox) return 'sandbox'
   if (tenant.credentials.prod) return 'prod'
-  throw new ToolError('no_credentials', 'This account has no Steve credentials yet. Ask an administrator to add them.')
+  throw new ToolError('no_credentials', 'steve-mcp has no Steve credentials. Set STEVE_CLIENT_ID, STEVE_CLIENT_SECRET and STEVE_SHOP_CODE and restart the app.')
 }

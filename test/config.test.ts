@@ -106,9 +106,7 @@ describe('parseConfig errors', () => {
   })
 
   it('refuses a STEVE_ENV that has no credentials', () => {
-    expect(configError({ ...singleSandboxEnv, STEVE_PROD_CLIENT_ID: '', STEVE_ENV: 'prod', STEVE_CLIENT_ID: '' }).message).toMatch(
-      /No Steve credentials/,
-    )
+    expect(configError({ STEVE_ENV: 'prod' }).message).toMatch(/No Steve credentials/)
     const env = { STEVE_ENV: 'prod', STEVE_SANDBOX_CLIENT_ID: 'a', STEVE_SANDBOX_CLIENT_SECRET: 'b', STEVE_SANDBOX_SHOP_CODE: 'c' }
     expect(configError(env).message).toMatch(/STEVE_ENV is "prod" but no production credentials/)
   })
