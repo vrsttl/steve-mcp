@@ -6,3 +6,5 @@ coverage/
 .DS_Store
 .claude-state.md
 .vitest/
+mcpb/server/
+*.mcpb

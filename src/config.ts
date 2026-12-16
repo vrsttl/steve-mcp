@@ -38,10 +38,13 @@ const FIELDS = [
   ['shopCode', 'SHOP_CODE'],
 ] as const
 
-/** Trimmed value, or undefined when unset or blank (bundles pass "" for empty optional fields). */
+/** A bundle field the user left empty reaches us as its unexpanded `${user_config.key}` placeholder. */
+const UNSET_PLACEHOLDER = /^\$\{user_config\.[^}]+\}$/
+
+/** Trimmed value, or undefined when unset, blank or an unexpanded bundle placeholder. */
 function read(vars: EnvVars, name: string): string | undefined {
   const value = vars[name]?.trim()
-  return value ? value : undefined
+  return value && !UNSET_PLACEHOLDER.test(value) ? value : undefined
 }
 
 function hasAny(vars: EnvVars, prefix: string): boolean {

@@ -43,6 +43,20 @@ jobs:
       - name: Test with coverage
         run: pnpm test:coverage
 
+      - name: Build the steve-mcp bin
+        run: pnpm build
+
+      # Builds mcpb/server/, runs `mcpb validate` on the manifest and packs steve-mcp.mcpb.
+      - name: Build and validate the Claude Desktop bundle
+        run: pnpm bundle
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: steve-mcp-mcpb
+          path: steve-mcp.mcpb
+          if-no-files-found: error
+
       # CI-based SonarCloud analysis. Enabled once the SonarCloud project exists
       # (repo variable SONAR_ENABLED=true) and Automatic Analysis is turned off for it.
       - name: SonarCloud scan
