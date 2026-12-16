@@ -52,6 +52,18 @@ export function steveGet(
   return urls
 }
 
+/** Count token endpoint calls from now on (overrides the token handler of steveGet). */
+export function countTokenCalls(env: SteveEnv = 'sandbox'): () => number {
+  let calls = 0
+  server.use(
+    http.post(TOKEN_URL[env], () => {
+      calls += 1
+      return HttpResponse.json({ access_token: 'tok', token_type: 'Bearer', expires_in: 3600 })
+    }),
+  )
+  return () => calls
+}
+
 export interface CallOptions {
   tenant?: Tenant
   budget?: BudgetTracker

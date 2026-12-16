@@ -96,8 +96,10 @@ describe('SteveMcp', () => {
   })
 
   it('loads the session tenant for each call', async () => {
-    const deps = await agent({ tenantId: 'acme' }).toolDeps()
-    expect(deps.tenant.tenantId).toBe('acme')
+    const instance = agent({ tenantId: 'acme' })
+    expect((await instance.toolDeps()).tenant.tenantId).toBe('acme')
+    Object.assign(instance, { env: { ...devEnvFull, DEV_TENANT_ID: 'renamed' } })
+    await expect(instance.toolDeps()).rejects.toMatchObject({ code: 'unauthorized' })
   })
 
   it('refuses a session without a known tenant', async () => {
@@ -105,9 +107,12 @@ describe('SteveMcp', () => {
     await expect(agent({ tenantId: 'other' }).toolDeps()).rejects.toMatchObject({ code: 'unauthorized' })
   })
 
-  it('builds clients with the KV token cache binding', () => {
-    const factory = clientFactoryFor({ ...env, TOKEN_CACHE: undefined } as unknown as Env)
-    expect(factory({ tenantId: 't', credentials: { prod: { clientId: 'a', clientSecret: 'b', shopCode: 'S' } }, settings: { ordersPer14Days: 0 } }, 'prod').shopCode).toBe('S')
+  it('builds clients that cache tokens in the TOKEN_CACHE binding', async () => {
+    const kv = { get: vi.fn(async () => ({ accessToken: 'cached', expiresAt: Date.now() + 3_600_000 })), put: vi.fn(), delete: vi.fn() }
+    const factory = clientFactoryFor({ ...env, TOKEN_CACHE: kv } as unknown as Env)
+    const client = factory({ tenantId: 't', credentials: { prod: { clientId: 'a', clientSecret: 'b', shopCode: 'S' } }, settings: { ordersPer14Days: 0 } }, 'prod')
+    expect(await client.getAccessToken()).toBe('cached')
+    expect(kv.get).toHaveBeenCalledWith(expect.stringMatching(/^steve-token:t:prod:/), 'json')
   })
 })
 

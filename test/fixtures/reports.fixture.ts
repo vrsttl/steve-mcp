@@ -27,6 +27,13 @@ export const quoteRowsFixture = [
   { deliveryServiceCode: 'NOPRICE', countryCode: 'AT', price: null },
 ]
 
+/** A lists USD first but is cheapest in EUR; C has no EUR price. */
+export const mixedCurrencyQuotes = [
+  { deliveryServiceCode: 'C', price: [{ value: 1, currency: 'USD' }] },
+  { deliveryServiceCode: 'B', price: [{ value: 11, currency: 'EUR' }, { value: 13, currency: 'USD' }] },
+  { deliveryServiceCode: 'A', price: [{ value: 12, currency: 'USD' }, { value: 10, currency: 'EUR' }] },
+]
+
 export const carrierRows = [
   { code: 'DACHSER', name: 'Dachser' },
   { code: 'POST', name: 'Austrian Post' },

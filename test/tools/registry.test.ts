@@ -6,7 +6,7 @@ import { createClientFactory } from '../../src/steve-client.js'
 import { defineTool, READ_ONLY } from '../../src/tools/define.js'
 import { TOOLS, findTool, runTool } from '../../src/tools/registry.js'
 import { bothEnvTenant, noCredentialTenant, prodOnlyTenant, sandboxOnlyTenant } from '../fixtures/tenant.fixture.js'
-import { call, errorOf, json, resultOf, steveGet, useMsw } from '../helpers/steve.js'
+import { call, countTokenCalls, errorOf, json, resultOf, steveGet, useMsw } from '../helpers/steve.js'
 
 useMsw()
 
@@ -43,7 +43,7 @@ describe('TOOLS', () => {
       expect(tool.description.length).toBeGreaterThan(40)
       expect(tool.title.length).toBeGreaterThan(3)
       expect(Object.keys(tool.inputSchema.shape)).toContain('env')
-      expect(tool.description).not.toMatch(/—/)
+      expect(tool.description).not.toMatch(/\u2014/)
     }
   })
 
@@ -74,10 +74,10 @@ describe('runTool', () => {
   it('records the Steve requests of a call in the budget, also when it fails', async () => {
     const budget = createBudgetTracker()
     steveGet('/stock', () => json({ data: [] }))
-    await call('stock_get', { productNumbers: ['x'] }, { budget })
+    expect((await call('stock_get', { productNumbers: ['x'] }, { budget })).ok).toBe(true)
     expect(budget.usage('tenant-sandbox', 'sandbox').byEndpoint).toEqual({ 'POST token': 1, 'GET /stock': 1 })
     steveGet('/stock', () => json({}, 500))
-    await call('stock_get', { productNumbers: ['x'] }, { budget })
+    expect(errorOf(await call('stock_get', { productNumbers: ['x'] }, { budget })).code).toBe('steve_unavailable')
     expect(budget.usage('tenant-sandbox', 'sandbox').byEndpoint['GET /stock']).toBe(2)
   })
 
@@ -90,6 +90,15 @@ describe('runTool', () => {
       [{ tool: 'api_budget_status', tenantId: 'tenant-both', env: 'sandbox', ok: true }],
       [{ tool: 'order_get', tenantId: 'tenant-both', env: undefined, ok: false, code: 'invalid_input' }],
     ])
+  })
+
+  it('keeps the outcome when the audit sink fails', async () => {
+    const audit = vi.fn(async () => {
+      throw new Error('audit down')
+    })
+    expect((await call('api_budget_status', {}, { audit })).ok).toBe(true)
+    expect(errorOf(await call('order_get', {}, { audit })).code).toBe('invalid_input')
+    expect(audit).toHaveBeenCalledTimes(2)
   })
 
   it('hides an unexpected handler error', async () => {
@@ -134,6 +143,21 @@ describe('createClientFactory', () => {
     const outcome = await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: factory })
     expect(outcome.ok).toBe(true)
     expect([...stored.keys()][0]).toMatch(/^steve-token:tenant-sandbox:sandbox:/)
+    const tokenCalls = countTokenCalls()
+    const again = createClientFactory({ tokenCache: kv, maxAttempts: 1 })
+    expect((await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: again })).ok).toBe(true)
+    expect(tokenCalls()).toBe(0)
+  })
+
+  it('reuses a token across calls in one isolate when there is no KV', async () => {
+    steveGet('/stock', () => json({ data: [] }))
+    const tokenCalls = countTokenCalls()
+    const tenant = { ...sandboxOnlyTenant, credentials: { sandbox: { clientId: 'iso', clientSecret: 's', shopCode: 'S' } } }
+    for (let i = 0; i < 2; i++) {
+      const factory = createClientFactory({ maxAttempts: 1 })
+      expect((await runTool('stock_get', { productNumbers: ['x'] }, { tenant, createClient: factory })).ok).toBe(true)
+    }
+    expect(tokenCalls()).toBe(1)
   })
 })
 

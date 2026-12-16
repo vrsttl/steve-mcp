@@ -66,6 +66,27 @@ describe('REST adapter', () => {
     expect(huge?.status).toBe(413)
   })
 
+  it('stops reading a streamed body once it passes the limit', async () => {
+    let pulled = 0
+    const chunk = new Uint8Array(16 * 1024).fill(32)
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1
+        if (pulled > 100) controller.close()
+        else controller.enqueue(chunk)
+      },
+    })
+    const request = new Request('https://mcp.example/api/tools/stock_get', {
+      method: 'POST',
+      headers: AUTH,
+      body,
+      duplex: 'half',
+    } as RequestInit)
+    const res = await handleRest(request, deps)
+    expect(res?.status).toBe(413)
+    expect(pulled).toBeLessThan(10)
+  })
+
   it('requires a bearer token', async () => {
     const res = await handleRest(post('/api/tools/stock_get', '{}', {}), deps)
     expect(res?.status).toBe(401)

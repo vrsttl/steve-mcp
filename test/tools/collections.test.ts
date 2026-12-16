@@ -56,6 +56,11 @@ describe.each(LIST_TOOLS)('$name', ({ name, path, input, key }) => {
     expect(resultOf(await call(name, input)).count).toBe(0)
   })
 
+  it('reports a 2xx without a body instead of an empty list', async () => {
+    steveGet(path, () => new Response(null, { headers: { 'Content-Length': '0' } }))
+    expect(errorOf(await call(name, input)).code).toBe('steve_unexpected_response')
+  })
+
   it('returns a cursor on a full page and continues from it', async () => {
     const urls = steveGet(path, () => json(collection([ROW, ROW])))
     const first = resultOf(await call(name, { ...input, limit: 2 }))

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { bareInbound, hugeInbound, openInbound } from '../fixtures/inbound.fixture.js'
-import { carrierRows, clearingRows, movementRows, quoteRowsFixture } from '../fixtures/reports.fixture.js'
+import { carrierRows, clearingRows, mixedCurrencyQuotes, movementRows, quoteRowsFixture } from '../fixtures/reports.fixture.js'
 import { call, collection, errorOf, json, query, resultOf, steveGet, useMsw } from '../helpers/steve.js'
 
 useMsw()
@@ -176,6 +176,13 @@ describe('delivery_expense_quote', () => {
       ],
       cheapest: { carrier: 'POST', prices: [{ amount: 9.9, currency: 'EUR' }] },
     })
+  })
+
+  it('ranks by the EUR price, whatever the order of currencies', async () => {
+    steveGet('/delivery-expense', () => json(collection(mixedCurrencyQuotes)))
+    const result = resultOf(await call('delivery_expense_quote', parcel))
+    expect(result.quotes.map((q: { carrier: string }) => q.carrier)).toEqual(['A', 'B', 'C'])
+    expect(result.cheapest.carrier).toBe('A')
   })
 
   it('says so when no carrier is offered', async () => {

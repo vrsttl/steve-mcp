@@ -43,6 +43,14 @@ describe('createBudgetTracker', () => {
     expect(tracker.usage('t1', 'prod', T0 + 3 * BUDGET_WINDOW_MS)).toEqual({ total: 0, byEndpoint: {} })
   })
 
+  it('prunes expired entries when recording', () => {
+    const tracker = createBudgetTracker()
+    tracker.record('t1', 'prod', { 'GET /order': 9 }, T0)
+    tracker.record('t1', 'prod', { 'GET /order': 1 }, T0 + BUDGET_WINDOW_MS + 1)
+    // Asking about an earlier moment no longer sees the pruned entry.
+    expect(tracker.usage('t1', 'prod', T0 + 1).total).toBe(1)
+  })
+
   it('uses the current time by default', () => {
     const tracker = createBudgetTracker()
     tracker.record('t1', 'prod', { 'GET /order': 1 })
