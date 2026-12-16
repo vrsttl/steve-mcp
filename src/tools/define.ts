@@ -8,6 +8,7 @@ import type { SteveClient, SteveEnv } from '@vrsttl/steve-api-client'
 import type { z } from 'zod'
 
 import type { BudgetTracker } from '../budget.js'
+import type { OrdersEstimate } from '../order-count.js'
 import type { Tenant } from '../tenant.js'
 
 /**
@@ -35,6 +36,8 @@ export interface ToolContext {
   env: SteveEnv
   audit: AuditSink
   budget: BudgetTracker
+  /** Orders per 14 days for this tenant and environment (may ask Steve, once a day). */
+  orderCount(): Promise<OrdersEstimate>
 }
 
 /** MCP tool annotations (hints for clients, not enforcement). */

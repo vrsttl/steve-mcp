@@ -9,7 +9,10 @@
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
 
+import type { Keyring } from './crypto.js'
 import { ToolError } from './errors.js'
+import { resolveApiKey } from './store/api-keys.js'
+import { getUser, loadTenant } from './store/tenants.js'
 
 export interface SteveCredentials {
   clientId: string
@@ -18,8 +21,8 @@ export interface SteveCredentials {
 }
 
 export interface TenantSettings {
-  /** Orders the tenant ships per 14 days; raises the Steve request cap by 100 each. */
-  ordersPer14Days: number
+  /** Orders per 14 days set by hand; replaces the count from Steve (see order-count.ts). */
+  ordersOverride?: number
 }
 
 export interface Tenant {
@@ -32,9 +35,6 @@ export type TenantResolver = (request: Request) => Promise<Tenant | undefined>
 
 /** Load a tenant by id (inside the MCP session, where only the id travels). */
 export type TenantLoader = (tenantId: string) => Promise<Tenant | undefined>
-
-/** Conservative default: the cap without any order allowance. */
-export const DEFAULT_ORDERS_PER_14_DAYS = 0
 
 const ENV_LABEL: Record<SteveEnv, string> = { sandbox: 'sandbox (test)', prod: 'production' }
 
@@ -83,10 +83,10 @@ function credentialsFrom(
   return id && secret && shop ? { clientId: id, clientSecret: secret, shopCode: shop } : undefined
 }
 
-function parseOrders(raw: string | undefined): number {
+function parseOrders(raw: string | undefined): TenantSettings {
   const value = nonEmpty(raw)
   const parsed = Number(value)
-  return value !== undefined && Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_ORDERS_PER_14_DAYS
+  return value !== undefined && Number.isInteger(parsed) && parsed >= 0 ? { ordersOverride: parsed } : {}
 }
 
 /** The single dev tenant described by Worker secrets. */
@@ -99,7 +99,7 @@ export function devTenantFromEnv(env: DevTenantEnv): Tenant {
   return {
     tenantId: nonEmpty(env.DEV_TENANT_ID) ?? 'dev',
     credentials,
-    settings: { ordersPer14Days: parseOrders(env.DEV_TENANT_ORDERS_PER_14_DAYS) },
+    settings: parseOrders(env.DEV_TENANT_ORDERS_PER_14_DAYS),
   }
 }
 
@@ -138,5 +138,37 @@ export function createDevTenantLoader(env: DevTenantEnv): TenantLoader {
   return async (tenantId) => {
     const tenant = devTenantFromEnv(env)
     return tenant.tenantId === tenantId ? tenant : undefined
+  }
+}
+
+/** The presented `Authorization: Bearer <token>` value, or undefined. */
+export function bearerToken(request: Request): string | undefined {
+  const header = request.headers.get('Authorization') ?? ''
+  if (header.slice(0, BEARER.length).toLowerCase() !== BEARER) return undefined
+  return nonEmpty(header.slice(BEARER.length))
+}
+
+/**
+ * Load a tenant for a user, fresh from D1. Undefined unless the user still
+ * exists and still belongs to that tenant, so a grant or key minted for one
+ * tenant never reaches another tenant's credentials.
+ */
+export async function loadTenantForUser(
+  db: D1Database,
+  keyring: Keyring,
+  userId: string,
+  tenantId: string,
+): Promise<Tenant | undefined> {
+  const user = await getUser(db, userId)
+  if (user?.tenantId !== tenantId) return undefined
+  return loadTenant(db, keyring, tenantId)
+}
+
+/** REST resolver: `Authorization: Bearer smcp_...` (an API key from /settings). */
+export function createApiKeyTenantResolver(db: D1Database, keyring: Keyring): TenantResolver {
+  return async (request) => {
+    const presented = bearerToken(request)
+    const owner = presented === undefined ? undefined : await resolveApiKey(db, presented)
+    return owner && loadTenantForUser(db, keyring, owner.userId, owner.tenantId)
   }
 }

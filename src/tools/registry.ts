@@ -6,8 +6,9 @@
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
 
-import { isolateBudget, type BudgetTracker } from '../budget.js'
+import { createBudgetTracker, type BudgetTracker } from '../budget.js'
 import { ToolError, toToolError, type ToolErrorBody } from '../errors.js'
+import { overrideOnlyCounter, type OrderCounter } from '../order-count.js'
 import { resolveSteveEnv, type Tenant } from '../tenant.js'
 import { apiBudgetStatus } from './budget-status.js'
 import { deliveryDocument, deliveryList } from './deliveries.js'
@@ -64,7 +65,11 @@ export interface ToolDeps {
   createClient: ClientFactory
   audit?: AuditSink
   budget?: BudgetTracker
+  orderCount?: OrderCounter
 }
+
+/** Used when no tracker is given (tests, tools run outside the Worker). */
+const fallbackBudget = createBudgetTracker()
 
 /** On success, `env` names the Steve environment that answered. */
 export type ToolOutcome = { ok: true; env: SteveEnv; result: unknown } | { ok: false; error: ToolErrorBody }
@@ -78,6 +83,15 @@ async function safeAudit(audit: AuditSink, event: AuditEvent): Promise<void> {
   }
 }
 
+/** Budget counting is best effort too: a storage hiccup must not fail a Steve answer. */
+async function safeRecord(budget: BudgetTracker, tenantId: string, env: SteveEnv, counts: Record<string, number>) {
+  try {
+    await budget.record(tenantId, env, counts)
+  } catch {
+    // Deliberately ignored: the next call records again.
+  }
+}
+
 /** Run one tool for one tenant. Never throws: failures come back as `{ ok: false, error }`. */
 export async function runTool(
   name: string,
@@ -86,7 +100,8 @@ export async function runTool(
   tools: readonly ToolDefinition[] = TOOLS,
 ): Promise<ToolOutcome> {
   const audit = deps.audit ?? noopAudit
-  const budget = deps.budget ?? isolateBudget
+  const budget = deps.budget ?? fallbackBudget
+  const orderCounter = deps.orderCount ?? overrideOnlyCounter
   const tenantId = deps.tenant.tenantId
   const tool = findTool(name, tools)
   if (!tool) {
@@ -101,9 +116,10 @@ export async function runTool(
     const steve = deps.createClient(deps.tenant, steveEnv)
     let result: unknown
     try {
-      result = await tool.handler({ steve, tenant: deps.tenant, env: steveEnv, audit, budget }, input)
+      const orderCount = () => orderCounter(deps.tenant, steveEnv, steve)
+      result = await tool.handler({ steve, tenant: deps.tenant, env: steveEnv, audit, budget, orderCount }, input)
     } finally {
-      budget.record(tenantId, steveEnv, steve.requestCounts())
+      await safeRecord(budget, tenantId, steveEnv, steve.requestCounts())
     }
     await safeAudit(audit, { tool: name, tenantId, env: steveEnv, ok: true })
     return { ok: true, env: steveEnv, result }
