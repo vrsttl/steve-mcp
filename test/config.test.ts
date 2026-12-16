@@ -64,6 +64,17 @@ describe('parseConfig', () => {
     )
   })
 
+  it('treats an unexpanded bundle placeholder as unset', () => {
+    const env = {
+      ...singleSandboxEnv,
+      STEVE_PROD_CLIENT_ID: '${user_config.prod_client_id}',
+      STEVE_PROD_CLIENT_SECRET: '${user_config.prod_client_secret}',
+      STEVE_PROD_SHOP_CODE: '${user_config.prod_shop_code}',
+      STEVE_ORDERS_PER_14D: '${user_config.orders_per_14d}',
+    }
+    expect(parseConfig(env)).toEqual(parseConfig(singleSandboxEnv))
+  })
+
   it('reads the order count override', () => {
     expect(parseConfig({ ...singleSandboxEnv, STEVE_ORDERS_PER_14D: '120' }).ordersPer14Days).toBe(120)
     expect(parseConfig({ ...singleSandboxEnv, STEVE_ORDERS_PER_14D: '0' }).ordersPer14Days).toBe(0)
