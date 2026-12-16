@@ -128,6 +128,32 @@ describe('Steve credentials', () => {
     expect(html).toMatch(/<tr><td>Sandbox \(test\)<\/td><td>2<\/td><td>10,000<\/td><td>not counted yet/)
   })
 
+  it('saves checked credentials when counting the check or clearing old tokens fails, and logs the error kind only', async () => {
+    const h = createHarness()
+    const { browser, csrf } = await signIn(h)
+    steveCheck()
+    const prepare = h.d1.prepare.bind(h.d1)
+    vi.spyOn(h.d1, 'prepare').mockImplementation((sql: string) => {
+      if (sql.startsWith('INSERT INTO budget_counts')) throw new Error('D1_ERROR: simulated outage')
+      return prepare(sql)
+    })
+    vi.spyOn(h.tokenCache, 'list').mockRejectedValue(new Error('KV down'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    let res: Response
+    try {
+      res = await browser.fetch('/settings/credentials', { form: { ...CREDS, csrf } })
+      expect(warn.mock.calls.map((call) => JSON.parse(String(call[0])))).toEqual([
+        { level: 'warn', event: 'budget.record_failed', errorKind: 'Error' },
+        { level: 'warn', event: 'token_cache.clear_failed', errorKind: 'Error' },
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain('Checked with Steve and saved.')
+    expect(h.d1.rows('tenant_credentials')).toHaveLength(1)
+  })
+
   it('does not store credentials Steve rejects', async () => {
     const h = createHarness()
     const { browser, csrf } = await signIn(h)
