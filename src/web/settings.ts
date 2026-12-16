@@ -197,7 +197,7 @@ async function saveCredentialsAction(s: Services, user: User, session: Session, 
     return dashboard(s, user, session, { kind: 'error', html: `Not saved. ${escapeHtml(check.message)}` }, 400)
   }
   await saveCredentials(s.db, s.keyring, user.tenantId, env, credentials, s.now())
-  // Tokens from the previous credentials must not outlive them.
+  // Old tokens are keyed by the old secret and never read again; this only frees the space.
   await deleteTenantTokens(s.env.TOKEN_CACHE, user.tenantId)
   return dashboard(s, user, session, { kind: 'ok', html: 'Checked with Steve and saved.' })
 }

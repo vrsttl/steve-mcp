@@ -2,7 +2,9 @@
  * Steve OAuth token cache in Workers KV, shared across isolates.
  *
  * Keys are scoped per tenant and Steve environment; the client's own key
- * (`<env>:<clientId>@<tokenUrl>`) is hashed so no client id shows in KV.
+ * (`<env>:<clientId>@<tokenUrl>`) is hashed together with the client secret,
+ * so no client id shows in KV and a token of earlier credentials (same client
+ * id, rotated secret) is never read again, even if it was written late.
  * Values are AES-GCM encrypted with the tenant's token key and bound to their
  * KV key, so neither another tenant's key nor a copied value opens them.
  */
@@ -26,6 +28,8 @@ export interface KvLike {
 export interface TokenScope {
   tenantId: string
   env: SteveEnv
+  /** The client secret the tokens are issued for. */
+  clientSecret: string
 }
 
 /** KV rejects an expiration less than 60 seconds in the future. */
@@ -37,7 +41,7 @@ export function tenantTokenPrefix(tenantId: string): string {
 }
 
 export async function kvTokenKey(scope: TokenScope, key: string): Promise<string> {
-  return `${tenantTokenPrefix(scope.tenantId)}${scope.env}:${await sha256Hex(key)}`
+  return `${tenantTokenPrefix(scope.tenantId)}${scope.env}:${await sha256Hex(`${key}\n${scope.clientSecret}`)}`
 }
 
 function isStoredToken(value: unknown): value is StoredToken {

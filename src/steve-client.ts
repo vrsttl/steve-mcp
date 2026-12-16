@@ -42,7 +42,11 @@ export function createClientFactory(options: ClientFactoryOptions = {}): ClientF
       clientSecret: credentials.clientSecret,
       shopCode: credentials.shopCode,
       tokenStore: cache
-        ? createKvTokenStore(cache.kv, { tenantId: tenant.tenantId, env }, { key: cache.keyring.tokenKey(tenant.tenantId) })
+        ? createKvTokenStore(
+            cache.kv,
+            { tenantId: tenant.tenantId, env, clientSecret: credentials.clientSecret },
+            { key: cache.keyring.tokenKey(tenant.tenantId) },
+          )
         : isolateTokenStore,
       logger: options.logger,
       fetch: options.fetch,
