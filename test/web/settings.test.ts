@@ -188,11 +188,13 @@ describe('order count override', () => {
     expect(html).toContain('<td>22,000</td><td>120 (set by you)</td>')
     const cleared = await (await browser.fetch('/settings/orders', { form: { orders: '', csrf } })).text()
     expect(cleared).toContain("Using Steve's order count.")
+    const countedAt = Date.now()
     h.d1.db
       .prepare("INSERT INTO order_count_cache (tenant_id, env, day, status, attempted_at, count, counted_at) VALUES (?, 'sandbox', ?, 'ok', ?, 7, ?)")
-      .run(tenantId, new Date().toISOString().slice(0, 10), Date.now(), Date.now())
+      .run(tenantId, new Date(countedAt).toISOString().slice(0, 10), countedAt, countedAt)
     const counted = await (await browser.fetch('/settings')).text()
-    expect(counted).toContain(`7 (counted by Steve on ${new Date().toISOString().slice(0, 10)})`)
+    // The page shows the day of counted_at, so one fixed value keeps this safe across midnight.
+    expect(counted).toContain(`7 (counted by Steve on ${new Date(countedAt).toISOString().slice(0, 10)})`)
   })
 
   it('rejects a value that is not a whole number in range', async () => {

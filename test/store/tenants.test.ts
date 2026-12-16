@@ -90,7 +90,9 @@ describe('credentials', () => {
     const stored = d1.rows('tenant_credentials')
     expect(stored).toHaveLength(2)
     for (const row of stored) {
-      expect(String(row.ciphertext)).not.toMatch(/secret|client|SHOP/i)
+      for (const plain of [...Object.values(sandboxCredentials), ...Object.values(prodCredentials)]) {
+        expect(String(row.ciphertext)).not.toContain(plain)
+      }
     }
     expect(await loadTenant(d1.asD1(), keyring, user.tenantId)).toEqual({
       tenantId: user.tenantId,

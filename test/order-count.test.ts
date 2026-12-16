@@ -121,10 +121,13 @@ describe('createD1OrderCounter', () => {
     const { d1, counter, now } = setup()
     let release: () => void = () => undefined
     const gate = new Promise<void>((resolve) => (release = resolve))
+    let entered: () => void = () => undefined
+    const firstEntered = new Promise<void>((resolve) => (entered = resolve))
     let calls = 0
     steveGet('/order', async () => {
       calls += 1
       if (calls === 1) {
+        entered()
         await gate
         return total(10)
       }
@@ -133,7 +136,7 @@ describe('createD1OrderCounter', () => {
     // A claims yesterday and waits on Steve; B claims today and finishes first.
     now.at = T0 - DAY_MS
     const slow = counter(tenant, 'sandbox', steve())
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await firstEntered
     now.at = T0
     expect((await counter(tenant, 'sandbox', steve())).count).toBe(20)
     release()
@@ -145,10 +148,13 @@ describe('createD1OrderCounter', () => {
     const { d1, counter, now } = setup()
     let release: () => void = () => undefined
     const gate = new Promise<void>((resolve) => (release = resolve))
+    let entered: () => void = () => undefined
+    const firstEntered = new Promise<void>((resolve) => (entered = resolve))
     let calls = 0
     steveGet('/order', async () => {
       calls += 1
       if (calls === 1) {
+        entered()
         await gate
         return json({}, 400)
       }
@@ -156,7 +162,7 @@ describe('createD1OrderCounter', () => {
     })
     now.at = T0 - DAY_MS
     const slow = counter(tenant, 'sandbox', steve())
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await firstEntered
     now.at = T0
     await counter(tenant, 'sandbox', steve())
     release()
