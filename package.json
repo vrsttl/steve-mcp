@@ -33,6 +33,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "bundle": "node scripts/bundle.mjs",
+    "check:pack": "node scripts/check-pack.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
