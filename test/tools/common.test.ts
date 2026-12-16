@@ -8,6 +8,7 @@ import {
   fetchPage,
   notFoundAsUndefined,
   requireData,
+  steveTimestamp,
   sum,
   toBase64,
   toDateTime,
@@ -15,11 +16,20 @@ import {
 import { isFileResult } from '../../src/tools/define.js'
 
 describe('helpers', () => {
-  it('toDateTime widens bare dates and passes the rest through', () => {
+  it('toDateTime writes the one shape Steve accepts (Y-m-d\\TH:i:sP)', () => {
     expect(toDateTime(undefined, false)).toBeUndefined()
-    expect(toDateTime('2026-12-01', false)).toBe('2026-12-01T00:00:00Z')
-    expect(toDateTime('2026-12-01', true)).toBe('2026-12-01T23:59:59Z')
-    expect(toDateTime('2026-12-01T05:00:00Z', true)).toBe('2026-12-01T05:00:00Z')
+    expect(toDateTime('2026-12-01', false)).toBe('2026-12-01T00:00:00+00:00')
+    expect(toDateTime('2026-12-01', true)).toBe('2026-12-01T23:59:59+00:00')
+    expect(toDateTime('2026-12-01T05:00:00Z', true)).toBe('2026-12-01T05:00:00+00:00')
+    expect(toDateTime('2026-12-01T05:00:00.250Z', false)).toBe('2026-12-01T05:00:00+00:00')
+    expect(toDateTime('2026-12-01T05:00+01:00', false)).toBe('2026-12-01T05:00:00+01:00')
+    expect(toDateTime('2026-12-01T05:00:07-05:00', false)).toBe('2026-12-01T05:00:07-05:00')
+    // Not a date-time the input schema lets through: left as is for Steve to judge.
+    expect(toDateTime('yesterday', false)).toBe('yesterday')
+  })
+
+  it('steveTimestamp writes an instant as a UTC date-time with +00:00', () => {
+    expect(steveTimestamp(Date.UTC(2026, 11, 2, 9, 5, 7, 999))).toBe('2026-12-02T09:05:07+00:00')
   })
 
   it('compact drops empty values but keeps zero and false', () => {

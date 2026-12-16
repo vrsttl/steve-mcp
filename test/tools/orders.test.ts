@@ -89,7 +89,9 @@ describe('order_get', () => {
   })
 
   it('maps a rejected request', async () => {
-    steveGet('/order/:orderNumber', () => json({ errors: [{ code: 'X', message: 'Hauptstrasse 1' }] }, 422))
+    steveGet('/order/:orderNumber', () =>
+      json({ errors: [{ code: 'X', message: 'Not valid.', references: { street: 'Hauptstrasse 1' } }] }, 422),
+    )
     const error = errorOf(await call('order_get', { orderNumber: 'A1B2C3' }))
     expect(error.code).toBe('steve_rejected_request')
     expect(JSON.stringify(error)).not.toContain('Hauptstrasse')
@@ -117,8 +119,8 @@ describe('order_list', () => {
       'filter[shopCode]': 'SBSHOP',
       'filter[orderNumber]': 'A1B2C3,X',
       'filter[status]': 'new,processing',
-      'filter[orderDateFrom]': '2026-12-01T00:00:00Z',
-      'filter[orderDateTo]': '2026-12-02T23:59:59Z',
+      'filter[orderDateFrom]': '2026-12-01T00:00:00+00:00',
+      'filter[orderDateTo]': '2026-12-02T23:59:59+00:00',
       'filter[search]': 'Muster',
       page: '1',
       pageSize: '5',

@@ -98,3 +98,17 @@ export function collection(rows: unknown[]): Record<string, unknown> {
 export function query(url: URL): Record<string, string> {
   return Object.fromEntries(url.searchParams.entries())
 }
+
+/**
+ * The query exactly as it went on the wire: keys decoded, values still
+ * percent-encoded, so a test sees "+" as %2B and ":" as %3A.
+ */
+export function rawQuery(url: URL): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const part of url.search.slice(1).split('&')) {
+    if (part === '') continue
+    const eq = part.indexOf('=')
+    out[decodeURIComponent(part.slice(0, eq))] = part.slice(eq + 1)
+  }
+  return out
+}
