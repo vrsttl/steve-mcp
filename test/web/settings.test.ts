@@ -71,6 +71,18 @@ describe('settings sign-in', () => {
     expect(await (await browser.fetch('/settings')).text()).toContain('action="/login"')
   })
 
+  it('signs out a session whose tenant is gone while its user row remains', async () => {
+    const h = createHarness()
+    const { browser, csrf, tenantId } = await signIn(h)
+    h.d1.db.exec('PRAGMA foreign_keys = OFF')
+    h.d1.db.prepare('DELETE FROM tenants WHERE id = ?').run(tenantId)
+    h.d1.db.exec('PRAGMA foreign_keys = ON')
+    const action = await browser.fetch('/settings/orders', { form: { orders: '5', csrf } })
+    expect(action.status).toBe(401)
+    expect(await action.text()).toContain('action="/login"')
+    expect(browser.cookies.has(SESSION_COOKIE)).toBe(false)
+  })
+
   it('answers 404 for GET on POST-only paths and for unknown paths', async () => {
     const h = createHarness()
     const browser = h.browser()
