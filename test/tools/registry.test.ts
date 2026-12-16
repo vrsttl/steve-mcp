@@ -146,7 +146,7 @@ describe('createClientFactory', () => {
 })
 
 describe('api_budget_status', () => {
-  it('compares this instance usage with the cap from the order setting', async () => {
+  it('compares this session usage with the cap from the order setting', async () => {
     const budget = createBudgetTracker()
     await budget.record('tenant-both', 'prod', { 'GET /order': 1_250 })
     const result = resultOf(await call('api_budget_status', { env: 'prod' }, { tenant: bothEnvTenant, budget }))
@@ -160,7 +160,8 @@ describe('api_budget_status', () => {
       remaining: 13_750,
       percentUsed: 8.3,
       byEndpoint: { 'GET /order': 1_250 },
-      note: expect.stringContaining('set by hand'),
+      scope: 'session',
+      note: expect.stringMatching(/^Counts only the requests this steve-mcp process made since it started \(this session\)\..*STEVE_ORDERS_PER_14D/),
       countedSince: expect.any(String),
     })
   })
@@ -185,7 +186,7 @@ describe('api_budget_status', () => {
         tenant: sandboxOnlyTenant,
         createClient: createClientFactory({ maxAttempts: 1 }),
         budget: createBudgetTracker(),
-        orderCount: async () => ({ count: 20, source: 'steve', countedAt: '2026-12-15T09:00:00.000Z', stale: true }),
+        orderCount: async () => ({ count: 20, source: 'steve', countedAt: '2026-12-15T09:00:00.000Z' }),
       },
     )
     expect(resultOf(outcome)).toMatchObject({
@@ -193,16 +194,15 @@ describe('api_budget_status', () => {
       ordersSource: 'steve',
       cap: 12_000,
       ordersCountedAt: '2026-12-15T09:00:00.000Z',
-      ordersStale: true,
-      note: expect.stringContaining('once a day'),
+      note: expect.stringContaining('Steve counted the orders once, when first needed in this session'),
     })
   })
 
   it('assumes no orders while the count is unknown', async () => {
     const result = resultOf(await call('api_budget_status', {}))
     expect(result).toMatchObject({ ordersPer14Days: 0, ordersSource: 'none', note: expect.stringContaining('not known yet') })
+    expect(result.note).toContain('STEVE_ORDERS_PER_14D')
     expect(result.ordersCountedAt).toBeUndefined()
-    expect(result.ordersStale).toBeUndefined()
   })
 
   it('still answers when recording the request count fails', async () => {

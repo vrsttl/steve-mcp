@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { DAY_MS } from '../src/budget.js'
-import { countRecentOrders, overrideOnlyCounter } from '../src/order-count.js'
+import { countRecentOrders, createSessionOrderCounter, overrideOnlyCounter } from '../src/order-count.js'
 import { createClientFactory } from '../src/steve-client.js'
 import type { Tenant } from '../src/tenant.js'
 import { sandboxOnlyTenant } from './fixtures/tenant.fixture.js'
@@ -48,5 +48,45 @@ describe('overrideOnlyCounter', () => {
       source: 'override',
     })
     expect(await overrideOnlyCounter(tenant, 'sandbox', steve())).toEqual({ count: 0, source: 'none' })
+  })
+})
+
+describe('createSessionOrderCounter', () => {
+  it('uses the override without asking Steve', async () => {
+    const counter = createSessionOrderCounter(() => T0)
+    const urls = steveGet('/order', () => total(9))
+    expect(await counter({ ...tenant, settings: { ordersOverride: 4 } }, 'sandbox', steve())).toEqual({ count: 4, source: 'override' })
+    expect(urls).toHaveLength(0)
+  })
+
+  it('asks Steve once per process and environment, then answers from memory', async () => {
+    const counter = createSessionOrderCounter(() => T0)
+    const urls = steveGet('/order', () => total(25))
+    const expected = { count: 25, source: 'steve', countedAt: '2026-12-16T09:00:00.000Z' }
+    const [a, b] = await Promise.all([counter(tenant, 'sandbox', steve()), counter(tenant, 'sandbox', steve())])
+    expect(a).toEqual(expected)
+    expect(b).toEqual(expected)
+    expect(await counter(tenant, 'sandbox', steve())).toEqual(expected)
+    expect(urls).toHaveLength(1)
+    expect(query(urls[0])['filter[orderDateFrom]']).toBe('2026-12-02T09:00:00+00:00')
+  })
+
+  it('keeps environments apart', async () => {
+    const counter = createSessionOrderCounter(() => T0)
+    steveGet('/order', () => total(1))
+    expect((await counter(tenant, 'sandbox', steve())).count).toBe(1)
+    const both = { ...tenant, credentials: { ...tenant.credentials, prod: { clientId: 'p', clientSecret: 's', shopCode: 'P' } } }
+    const prodUrls = steveGet('/order', () => total(2), 'prod')
+    expect((await counter(both, 'prod', createClientFactory({ maxAttempts: 1 })(both, 'prod'))).count).toBe(2)
+    expect(prodUrls).toHaveLength(1)
+  })
+
+  it('reports an unknown count after a failure and asks again on the next call', async () => {
+    const counter = createSessionOrderCounter()
+    steveGet('/order', () => json({ pagination: {} }))
+    expect(await counter(tenant, 'sandbox', steve())).toEqual({ count: 0, source: 'none' })
+    const urls = steveGet('/order', () => total(6))
+    expect((await counter(tenant, 'sandbox', steve())).count).toBe(6)
+    expect(urls).toHaveLength(1)
   })
 })
