@@ -3,45 +3,45 @@
   "name": "steve-mcp",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-10",
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: required by the OAuth provider to fetch
+  // Client ID Metadata Documents (CIMD) from the public internet only.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "account_id": "93f34b036c9eebec52be8c7f610196c6",
   "observability": {
     "enabled": true,
     "traces": { "enabled": true }
   },
-  // One Durable Object per MCP session (McpAgent, Streamable HTTP at /mcp).
-  "durable_objects": {
-    "bindings": [{ "name": "MCP_OBJECT", "class_name": "SteveMcp" }]
+  // Reached only through the custom domain; no workers.dev or preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "steve-mcp.pizzamania.store", "custom_domain": true }],
+  "vars": {
+    // Origin in emailed sign-in links and in the OAuth resource metadata.
+    "PUBLIC_URL": "https://steve-mcp.pizzamania.store"
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SteveMcp"] }],
-  // PLACEHOLDER IDS. Nothing is deployed from this PR. PR B creates the D1
-  // database and the KV namespace and replaces both ids with the real ones.
+  // v1 declared the McpAgent Durable Object (PR #1, never deployed). The MCP
+  // endpoint is now stateless (createMcpHandler), so the class is deleted.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SteveMcp"] },
+    { "tag": "v2", "deleted_classes": ["SteveMcp"] }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "steve-mcp",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "3eaeba31-261e-4950-a4fa-f97843f684d9",
+      "migrations_dir": "migrations"
     }
   ],
   "kv_namespaces": [
-    {
-      "binding": "TOKEN_CACHE",
-      "id": "00000000000000000000000000000000"
-    }
+    // Steve access tokens, AES-GCM encrypted per tenant.
+    { "binding": "TOKEN_CACHE", "id": "6a83a2b6d2c5437f979391104bd29603" },
+    // OAuth clients, grants and tokens (@cloudflare/workers-oauth-provider).
+    { "binding": "OAUTH_KV", "id": "928b7f9e41464ad2811ef3c104583241" }
   ],
-  // Secret names only; values live in `.dev.vars` locally (see .dev.vars.example).
-  // They feed the dev tenant resolver, which PR B replaces. Leave a pair empty
-  // to give the dev tenant no credentials for that environment.
+  // Secret names only; values are set with `wrangler secret put` (never committed).
+  // MASTER_KEY: 32 random bytes, base64. BREVO_API_KEY: Brevo REST v3 key.
   "secrets": {
-    "required": [
-      "DEV_API_TOKEN",
-      "DEV_TENANT_ID",
-      "DEV_TENANT_ORDERS_PER_14_DAYS",
-      "STEVE_SANDBOX_CLIENT_ID",
-      "STEVE_SANDBOX_CLIENT_SECRET",
-      "STEVE_SANDBOX_SHOP_CODE",
-      "STEVE_PROD_CLIENT_ID",
-      "STEVE_PROD_CLIENT_SECRET",
-      "STEVE_PROD_SHOP_CODE"
-    ]
+    "required": ["MASTER_KEY", "BREVO_API_KEY"]
   }
 }

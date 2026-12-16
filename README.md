@@ -6,18 +6,36 @@ A remote Model Context Protocol (MCP) server on Cloudflare Workers that exposes 
 
 ## Status
 
-Read tools only. Authentication is a development stand-in (one tenant from Worker secrets, shared bearer token). OAuth 2.1, per-tenant encrypted storage in D1, onboarding and deployment come next. Nothing is deployed.
+Read tools only. Multi-tenant: each account signs in by email, stores its own Steve credentials (encrypted) and connects MCP apps with OAuth 2.1. Not deployed yet.
 
 ## Routes
 
 | Route | What |
 |---|---|
-| `POST /mcp` | MCP over Streamable HTTP (`McpAgent`, one Durable Object per session) |
-| `POST /api/tools/{name}` | Run a tool; JSON body is the input, answer is `{ "env": ..., "result": ... }` (`env` is `sandbox` or `prod`, the Steve environment that answered) or `{ "error": { code, message } }` |
-| `GET /api/openapi.json` | OpenAPI 3.1 for the REST routes, generated from the tool schemas |
+| `POST /mcp` | MCP over Streamable HTTP (stateless, MCP SDK v2). Needs an OAuth access token with `steve:read` |
+| `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-authorization-server` | OAuth discovery (RFC 9728, RFC 8414) |
+| `POST /oauth/register`, `POST /oauth/token`, `GET/POST /authorize` | Dynamic client registration (and Client ID Metadata Documents), token endpoint, consent |
+| `GET/POST /auth/magic` | Emailed sign-in link: GET shows a button, POST signs in |
+| `/settings` | Sign in, Steve credentials, order count, budget, API keys, delete account |
+| `POST /api/tools/{name}` | Run a tool with `Authorization: Bearer <API key>`; JSON body is the input, answer is `{ "env": ..., "result": ... }` (`env` is the Steve environment that answered) or `{ "error": { code, message } }` |
+| `GET /api/openapi.json` | OpenAPI 3.1 for the REST routes |
 | `GET /health` | Liveness |
 
-Every request except `/health` and the OpenAPI document needs `Authorization: Bearer <DEV_API_TOKEN>`.
+## Sign-in and tenancy
+
+- **Accounts.** One user per tenant, created at first sign-in by email. The tables allow more users per tenant later.
+- **Email sign-in.** A link that works once, for 15 minutes, stored only as a hash.
+  - Opening the link (GET) only shows a "Sign in" button, so mail scanners use nothing up. The POST signs in.
+  - The link only works in the browser that asked for it: a signed, httpOnly nonce cookie must match. Desktop MCP apps finish on a localhost port, so the link must be opened on that computer.
+- **MCP apps.** OAuth 2.1 with PKCE, through `@cloudflare/workers-oauth-provider`. Public clients are allowed.
+  - Scopes: `steve:read` (always granted), `steve:write` (unused yet), `offline_access`.
+  - A grant stores only `{ tenantId, userId }`. Every request checks that the user still belongs to that tenant and loads the tenant fresh from D1. The client cannot name a tenant.
+- **REST.** API keys created on the settings page, shown once, stored as SHA-256 hashes.
+- **Secrets.** Steve credentials (D1) and cached Steve access tokens (KV) are encrypted with AES-GCM. Each tenant has its own keys, derived from `MASTER_KEY` with HKDF. Credentials are checked against Steve (token plus `GET /shop`) before they are saved.
+
+## Budget
+
+niceshops allows about 10 000 + 100 x orders requests per 14 days. Request counts are kept in D1 per tenant, environment, endpoint and day, over a rolling 14 days. The order count comes from Steve at most once a day per tenant and environment (one `GET /order` with `totalCount`, cached in D1). It can be set by hand in the settings.
 
 ## Tools
 
@@ -42,11 +60,9 @@ All are read-only. Each takes an optional `env` (`sandbox` or `prod`); it defaul
 | `inbound_delivery_get` | `GET /inbound-delivery/{inboundDeliveryNumber}` |
 | `report_inventory_movements` | `GET /report/inventory-movements` |
 | `report_clearing_orders` | `GET /report/clearing/orders` |
-| `api_budget_status` | none (local count) |
+| `api_budget_status` | at most one `GET /order` per day for the order count |
 
-`api_budget_status` compares requests against about 10 000 + 100 x orders per 14 days. The count is kept in memory per Worker isolate for now, so it undercounts.
-
-Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, ...) and a plain message. Steve response bodies, upstream messages and tokens are never returned.
+Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `unauthorized`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, ...) and a plain message. Steve response bodies, upstream messages and tokens are never returned.
 
 ## Development
 
@@ -54,12 +70,13 @@ Requires Node 22+ and pnpm 10. `@vrsttl/steve-api-client` comes from GitHub Pack
 
 ```bash
 pnpm install
-cp .dev.vars.example .dev.vars   # fill in a dev token and Steve credentials
+cp .dev.vars.example .dev.vars    # MASTER_KEY, BREVO_API_KEY, PUBLIC_URL
+pnpm exec wrangler d1 migrations apply DB --local
 pnpm dev                          # wrangler dev
 pnpm typecheck
-pnpm test:coverage                # unit tests plus a workerd integration test
+pnpm test:coverage                # unit tests (100% coverage) plus a workerd integration test
 pnpm build                        # wrangler deploy --dry-run, nothing is uploaded
 pnpm types                        # regenerate worker-configuration.d.ts after editing wrangler.jsonc
 ```
 
-The D1 (`DB`) and KV (`TOKEN_CACHE`) ids in `wrangler.jsonc` are placeholders.
+Bindings: D1 `DB` (schema in `migrations/`), KV `TOKEN_CACHE` (encrypted Steve tokens), KV `OAUTH_KV` (OAuth clients, grants, tokens). Secrets: `MASTER_KEY`, `BREVO_API_KEY`.
