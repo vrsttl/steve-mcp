@@ -66,7 +66,7 @@ All are read-only. Each takes an optional `env` (`sandbox` or `prod`); it defaul
 | `report_clearing_orders` | `GET /report/clearing/orders` |
 | `api_budget_status` | at most one `GET /order` per day for the order count |
 
-Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `unauthorized`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, ...) and a plain message. Steve response bodies, upstream messages and tokens are never returned.
+Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `unauthorized`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, ...) and a plain message. Tokens and upstream messages are never returned; when Steve rejects a request (`steve_rejected_request`), only its `errors[].code` and `errors[].message` are shown (up to 5, each cut to 200 characters), never the rest of the response body.
 
 ## Development
 
