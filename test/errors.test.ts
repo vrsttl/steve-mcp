@@ -2,7 +2,7 @@ import { SteveAuthError, SteveError, SteveTransientError, SteveValidationError }
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
-import { TOOL_ERROR_STATUS, ToolError, httpStatusFor, toToolError } from '../src/errors.js'
+import { ToolError, toToolError } from '../src/errors.js'
 
 describe('toToolError', () => {
   it('passes a ToolError through unchanged', () => {
@@ -145,15 +145,5 @@ describe('ToolError', () => {
       message: 'bad',
       details: { a: 1 },
     })
-  })
-})
-
-describe('httpStatusFor', () => {
-  it('returns the status for every code', () => {
-    for (const [code, status] of Object.entries(TOOL_ERROR_STATUS)) {
-      expect(httpStatusFor(code as keyof typeof TOOL_ERROR_STATUS)).toBe(status)
-    }
-    expect(httpStatusFor('steve_rate_limited')).toBe(429)
-    expect(httpStatusFor('unauthorized')).toBe(401)
   })
 })
