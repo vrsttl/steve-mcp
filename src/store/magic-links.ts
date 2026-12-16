@@ -57,15 +57,21 @@ export interface LinkWindow {
   oldest: number | null
 }
 
-/** Create a link; returns the token for the email (never stored). */
-export async function createMagicLink(db: D1Database, link: NewMagicLink, now: number = Date.now()): Promise<string> {
+/**
+ * Create a link unless one of the address limits is reached; returns the token
+ * for the email (never stored), or undefined when refused. Both windows are
+ * counted inside the insert itself, so parallel requests cannot pass together.
+ */
+export async function createMagicLink(db: D1Database, link: NewMagicLink, now: number = Date.now()): Promise<string | undefined> {
   const token = randomToken()
-  await db.batch([
+  const [, inserted] = await db.batch([
     db.prepare('DELETE FROM magic_link_tokens WHERE expires_at < ?1').bind(now - RETENTION_MS),
     db
       .prepare(
         `INSERT INTO magic_link_tokens (token_hash, email, purpose, nonce_hash, ip_hash, auth_request, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+         WHERE (SELECT COUNT(*) FROM magic_link_tokens WHERE email = ?2 AND ip_hash = ?5 AND created_at > ?9) < ?10
+           AND (SELECT COUNT(*) FROM magic_link_tokens WHERE email = ?2 AND created_at > ?11) < ?12`,
       )
       .bind(
         await sha256Hex(token),
@@ -76,9 +82,13 @@ export async function createMagicLink(db: D1Database, link: NewMagicLink, now: n
         link.authRequest ?? null,
         now,
         now + MAGIC_LINK_TTL_MS,
+        now - MAGIC_LINK_TTL_MS,
+        MAGIC_LINK_MAX_PER_EMAIL_AND_IP,
+        now - MAGIC_LINK_EMAIL_WINDOW_MS,
+        MAGIC_LINK_MAX_PER_EMAIL,
       ),
   ])
-  return token
+  return inserted.meta.changes === 1 ? token : undefined
 }
 
 /** Remove a link whose email was never sent, so it neither works nor counts toward the limit. */
