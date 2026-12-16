@@ -9,5 +9,6 @@ const code = main({
   nodeVersion: process.versions.node,
   stderr: (line) => process.stderr.write(`${line}\n`),
   serve: serveStdio,
+  argv: process.argv.slice(2),
 })
 if (code !== 0) process.exitCode = code

@@ -13,6 +13,7 @@ import { createSessionOrderCounter } from './order-count.js'
 import { createServer } from './server.js'
 import { createClientFactory } from './steve-client.js'
 import type { ToolDeps } from './tools/registry.js'
+import { SERVER_VERSION } from './version.js'
 
 export const MIN_NODE_MAJOR = 22
 
@@ -21,6 +22,8 @@ export interface MainIo {
   nodeVersion: string
   stderr: (line: string) => void
   serve: (factory: () => McpServer) => unknown
+  /** Command-line arguments after the script name. */
+  argv?: readonly string[]
 }
 
 export function buildDeps(config: LocalConfig): ToolDeps {
@@ -34,6 +37,11 @@ export function buildDeps(config: LocalConfig): ToolDeps {
 
 /** Returns the exit code for a startup failure, 0 once serving. */
 export function main(io: MainIo): number {
+  if (io.argv?.includes('--version')) {
+    // Not serving, so stdout is free for the answer.
+    process.stdout.write(`${SERVER_VERSION}\n`)
+    return 0
+  }
   if (Number.parseInt(io.nodeVersion, 10) < MIN_NODE_MAJOR) {
     io.stderr(`steve-mcp: needs Node.js ${MIN_NODE_MAJOR} or newer (this is ${io.nodeVersion}).`)
     return 1
