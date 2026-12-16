@@ -5,6 +5,8 @@ import { createBudgetTracker } from '../../src/budget.js'
 import { createClientFactory } from '../../src/steve-client.js'
 import { defineTool, READ_ONLY } from '../../src/tools/define.js'
 import { TOOLS, findTool, runTool } from '../../src/tools/registry.js'
+import { testKeyring } from '../helpers/keys.js'
+import { MemoryKv } from '../helpers/kv.js'
 import { bothEnvTenant, noCredentialTenant, prodOnlyTenant, sandboxOnlyTenant } from '../fixtures/tenant.fixture.js'
 import { call, countTokenCalls, errorOf, json, resultOf, steveGet, useMsw } from '../helpers/steve.js'
 
@@ -134,21 +136,15 @@ describe('createClientFactory', () => {
   })
 
   it('shares tokens through the KV cache when one is given', async () => {
-    const stored = new Map<string, string>()
-    const kv = {
-      get: vi.fn(async (key: string) => (stored.has(key) ? JSON.parse(stored.get(key)!) : null)),
-      put: vi.fn(async (key: string, value: string) => {
-        stored.set(key, value)
-      }),
-      delete: vi.fn(async () => undefined),
-    }
-    const factory = createClientFactory({ tokenCache: kv, maxAttempts: 1 })
+    const kv = new MemoryKv()
+    const keyring = await testKeyring()
+    const factory = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
     steveGet('/stock', () => json({ data: [] }))
     const outcome = await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: factory })
     expect(outcome.ok).toBe(true)
-    expect([...stored.keys()][0]).toMatch(/^steve-token:tenant-sandbox:sandbox:/)
+    expect([...kv.data.keys()][0]).toMatch(/^steve-token:tenant-sandbox:sandbox:/)
     const tokenCalls = countTokenCalls()
-    const again = createClientFactory({ tokenCache: kv, maxAttempts: 1 })
+    const again = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
     expect((await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: again })).ok).toBe(true)
     expect(tokenCalls()).toBe(0)
   })

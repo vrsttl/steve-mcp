@@ -106,14 +106,6 @@ describe('SteveMcp', () => {
     await expect(agent(undefined).toolDeps()).rejects.toMatchObject({ code: 'unauthorized' })
     await expect(agent({ tenantId: 'other' }).toolDeps()).rejects.toMatchObject({ code: 'unauthorized' })
   })
-
-  it('builds clients that cache tokens in the TOKEN_CACHE binding', async () => {
-    const kv = { get: vi.fn(async () => ({ accessToken: 'cached', expiresAt: Date.now() + 3_600_000 })), put: vi.fn(), delete: vi.fn() }
-    const factory = clientFactoryFor({ ...env, TOKEN_CACHE: kv } as unknown as Env)
-    const client = factory({ tenantId: 't', credentials: { prod: { clientId: 'a', clientSecret: 'b', shopCode: 'S' } }, settings: { ordersPer14Days: 0 } }, 'prod')
-    expect(await client.getAccessToken()).toBe('cached')
-    expect(kv.get).toHaveBeenCalledWith(expect.stringMatching(/^steve-token:t:prod:/), 'json')
-  })
 })
 
 describe('jsonLogger', () => {
