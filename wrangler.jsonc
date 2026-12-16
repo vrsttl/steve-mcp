@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "steve-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  // One Durable Object per MCP session (McpAgent, Streamable HTTP at /mcp).
+  "durable_objects": {
+    "bindings": [{ "name": "MCP_OBJECT", "class_name": "SteveMcp" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SteveMcp"] }],
+  // PLACEHOLDER IDS. Nothing is deployed from this PR. PR B creates the D1
+  // database and the KV namespace and replaces both ids with the real ones.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "steve-mcp",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "TOKEN_CACHE",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  // Secret names only; values live in `.dev.vars` locally (see .dev.vars.example).
+  // They feed the dev tenant resolver, which PR B replaces. Leave a pair empty
+  // to give the dev tenant no credentials for that environment.
+  "secrets": {
+    "required": [
+      "DEV_API_TOKEN",
+      "DEV_TENANT_ID",
+      "DEV_TENANT_ORDERS_PER_14_DAYS",
+      "STEVE_SANDBOX_CLIENT_ID",
+      "STEVE_SANDBOX_CLIENT_SECRET",
+      "STEVE_SANDBOX_SHOP_CODE",
+      "STEVE_PROD_CLIENT_ID",
+      "STEVE_PROD_CLIENT_SECRET",
+      "STEVE_PROD_SHOP_CODE"
+    ]
+  }
+}

@@ -13,16 +13,28 @@
   },
   "packageManager": "pnpm@10.29.2",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "dev": "wrangler dev",
+    "types": "wrangler types",
+    "build": "wrangler deploy --dry-run --outdir dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
+    "@readme/openapi-parser": "12.0.0",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "msw": "3.0.11",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "4.174.0"
   },
-  "private": true
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@vrsttl/steve-api-client": "0.1.0",
+    "agents": "0.37.0",
+    "zod": "^4.6.7"
+  }
 }

@@ -13,6 +13,8 @@ concurrency:
 
 permissions:
   contents: read
+  # @vrsttl/steve-api-client is installed from GitHub Packages.
+  packages: read
 
 jobs:
   tests:
@@ -32,12 +34,17 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Type-check
         run: pnpm typecheck
 
       - name: Test with coverage
         run: pnpm test:coverage
+
+      - name: Build (wrangler dry run, no deploy)
+        run: pnpm build
 
       # CI-based SonarCloud analysis. Enabled once the SonarCloud project exists
       # (repo variable SONAR_ENABLED=true) and Automatic Analysis is turned off for it.
