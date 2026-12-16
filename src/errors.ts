@@ -15,6 +15,8 @@ export const TOOL_ERROR_STATUS = {
   no_credentials: 403,
   unknown_tool: 404,
   not_found: 404,
+  method_not_allowed: 405,
+  payload_too_large: 413,
   steve_rejected_request: 422,
   result_too_large: 422,
   file_too_large: 422,
