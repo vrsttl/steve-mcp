@@ -3,8 +3,7 @@
  * translates between MCP and runTool; the tools hold all the logic.
  */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 
 import { toToolError } from '../errors.js'
 import { isFileResult, type ToolDefinition } from '../tools/define.js'
@@ -41,7 +40,7 @@ export function toCallToolResult(outcome: ToolOutcome): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify({ ...(result as Record<string, unknown>), env: outcome.env }) }] }
 }
 
-/** `getDeps` resolves the tenant for the current session on each call. */
+/** `getDeps` loads the caller's tenant fresh on each call. */
 export function registerTools(
   server: McpServer,
   getDeps: () => Promise<ToolDeps>,

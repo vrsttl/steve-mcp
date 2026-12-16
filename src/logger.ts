@@ -5,7 +5,7 @@
 
 import type { SteveLogger } from '@vrsttl/steve-api-client'
 
-function errorKind(error: unknown): string {
+export function errorKind(error: unknown): string {
   return error instanceof Error ? error.name : typeof error
 }
 

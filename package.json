@@ -9,7 +9,7 @@
     "url": "git+https://github.com/vrsttl/steve-mcp.git"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "packageManager": "pnpm@10.29.2",
   "scripts": {
@@ -21,6 +21,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@readme/openapi-parser": "12.0.0",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^5.1.2",
@@ -31,7 +32,7 @@
   },
   "private": true,
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@cloudflare/workers-oauth-provider": "1.4.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@vrsttl/steve-api-client": "0.1.0",
     "agents": "0.37.0",

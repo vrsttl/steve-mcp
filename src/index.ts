@@ -1,88 +1,51 @@
 /**
- * Worker entry. Routes:
- *   /mcp                    MCP over Streamable HTTP (McpAgent, one Durable Object per session)
- *   /api/tools/{name}       REST (POST), same tools
- *   /api/openapi.json       OpenAPI 3.1 for the REST routes
- *   /, /health              liveness
+ * Worker entry: one Worker that is both the OAuth 2.1 authorization server
+ * and its only resource, the MCP endpoint at /mcp.
  *
- * Authentication here is the dev tenant resolver (bearer token from Worker
- * secrets). PR B replaces it with OAuth 2.1 and per-tenant storage.
+ * OAuthProvider answers discovery (RFC 8414, RFC 9728), /oauth/token and
+ * /oauth/register (dynamic registration, and Client ID Metadata Documents for
+ * clients that publish one), checks bearer tokens for /mcp and hands
+ * everything else to the app (consent, sign-in links, settings, REST).
  */
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { McpAgent } from 'agents/mcp'
+import { OAuthProvider, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider'
 
-import { registerTools } from './adapters/mcp.js'
-import { handleRest } from './adapters/rest.js'
-import { ToolError, httpStatusFor } from './errors.js'
-import { jsonLogger } from './logger.js'
-import { createClientFactory } from './steve-client.js'
-import { createDevTenantLoader, createDevTenantResolver } from './tenant.js'
-import type { ClientFactory, ToolDeps } from './tools/registry.js'
-import { SERVER_NAME, SERVER_VERSION } from './version.js'
+import { handleApp } from './app.js'
+import { MCP_ROUTE, mcpApiHandler } from './mcp.js'
+import { publicUrlOf } from './services.js'
+import { READ_SCOPE, SCOPES } from './web/authorize.js'
 
-/** What travels with an MCP session: the tenant id only, never credentials. */
-export interface McpProps extends Record<string, unknown> {
-  tenantId: string
-}
-
-export function clientFactoryFor(env: Env): ClientFactory {
-  return createClientFactory({ tokenCache: env.TOKEN_CACHE, logger: jsonLogger })
-}
-
-export class SteveMcp extends McpAgent<Env, unknown, McpProps> {
-  server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION })
-
-  async init(): Promise<void> {
-    registerTools(this.server, () => this.toolDeps())
-  }
-
-  /** Load the session's tenant fresh for every call, so credential changes apply at once. */
-  async toolDeps(): Promise<ToolDeps> {
-    const tenantId = this.props?.tenantId
-    const tenant = tenantId === undefined ? undefined : await createDevTenantLoader(this.env)(tenantId)
-    if (!tenant) {
-      throw new ToolError('unauthorized', 'This session is not signed in. Reconnect with a valid access token.')
-    }
-    return { tenant, createClient: clientFactoryFor(this.env) }
+export function providerOptions(publicUrl: string): OAuthProviderOptions<Env> {
+  return {
+    apiRoute: MCP_ROUTE,
+    apiHandler: mcpApiHandler,
+    defaultHandler: { fetch: (request, env) => handleApp(request, env as Env) },
+    authorizeEndpoint: '/authorize',
+    tokenEndpoint: '/oauth/token',
+    clientRegistrationEndpoint: '/oauth/register',
+    clientIdMetadataDocumentEnabled: true,
+    scopesSupported: SCOPES,
+    resourceMetadata: {
+      resource: `${publicUrl}${MCP_ROUTE}`,
+      authorization_servers: [publicUrl],
+      resource_name: 'Steve MCP (unofficial)',
+    },
+    requiredScopes: [READ_SCOPE],
   }
 }
 
-type McpFetch = (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response>
+const providers = new Map<string, OAuthProvider<Env>>()
 
-const mcpHandler = SteveMcp.serve('/mcp', { binding: 'MCP_OBJECT' })
-
-function errorJson(error: ToolError, headers: Record<string, string> = {}): Response {
-  return Response.json({ error: error.toBody() }, { status: httpStatusFor(error.code), headers })
-}
-
-export async function route(
-  request: Request,
-  env: Env,
-  ctx: ExecutionContext,
-  mcpFetch: McpFetch = mcpHandler.fetch,
-): Promise<Response> {
-  const { pathname } = new URL(request.url)
-  if (pathname === '/' || pathname === '/health') {
-    return Response.json({ name: SERVER_NAME, version: SERVER_VERSION, status: 'ok' })
+export function providerFor(env: Env): OAuthProvider<Env> {
+  const publicUrl = publicUrlOf(env)
+  let provider = providers.get(publicUrl)
+  if (!provider) {
+    provider = new OAuthProvider<Env>(providerOptions(publicUrl))
+    providers.set(publicUrl, provider)
   }
-  const resolveTenant = createDevTenantResolver(env)
-  if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
-    const tenant = await resolveTenant(request)
-    if (!tenant) {
-      return errorJson(
-        new ToolError('unauthorized', 'Sign in first: send your access token as "Authorization: Bearer <token>".'),
-        { 'WWW-Authenticate': 'Bearer' },
-      )
-    }
-    // McpAgent.serve hands ctx.props to the session's Durable Object as this.props.
-    Object.assign(ctx, { props: { tenantId: tenant.tenantId } satisfies McpProps })
-    return mcpFetch(request, env, ctx)
-  }
-  const rest = await handleRest(request, { resolveTenant, createClient: clientFactoryFor(env) })
-  return rest ?? errorJson(new ToolError('not_found', 'There is nothing at this address.'))
+  return provider
 }
 
 export default {
-  fetch: (request, env, ctx) => route(request, env, ctx),
+  fetch: (request, env, ctx) => providerFor(env).fetch(request, env, ctx),
 } satisfies ExportedHandler<Env>

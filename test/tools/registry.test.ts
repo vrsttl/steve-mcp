@@ -5,6 +5,8 @@ import { createBudgetTracker } from '../../src/budget.js'
 import { createClientFactory } from '../../src/steve-client.js'
 import { defineTool, READ_ONLY } from '../../src/tools/define.js'
 import { TOOLS, findTool, runTool } from '../../src/tools/registry.js'
+import { testKeyring } from '../helpers/keys.js'
+import { MemoryKv } from '../helpers/kv.js'
 import { bothEnvTenant, noCredentialTenant, prodOnlyTenant, sandboxOnlyTenant } from '../fixtures/tenant.fixture.js'
 import { call, countTokenCalls, errorOf, json, resultOf, steveGet, useMsw } from '../helpers/steve.js'
 
@@ -79,10 +81,10 @@ describe('runTool', () => {
     const budget = createBudgetTracker()
     steveGet('/stock', () => json({ data: [] }))
     expect((await call('stock_get', { productNumbers: ['x'] }, { budget })).ok).toBe(true)
-    expect(budget.usage('tenant-sandbox', 'sandbox').byEndpoint).toEqual({ 'POST token': 1, 'GET /stock': 1 })
+    expect((await budget.usage('tenant-sandbox', 'sandbox')).byEndpoint).toEqual({ 'POST token': 1, 'GET /stock': 1 })
     steveGet('/stock', () => json({}, 500))
     expect(errorOf(await call('stock_get', { productNumbers: ['x'] }, { budget })).code).toBe('steve_unavailable')
-    expect(budget.usage('tenant-sandbox', 'sandbox').byEndpoint['GET /stock']).toBe(2)
+    expect((await budget.usage('tenant-sandbox', 'sandbox')).byEndpoint['GET /stock']).toBe(2)
   })
 
   it('audits successes and failures', async () => {
@@ -134,21 +136,15 @@ describe('createClientFactory', () => {
   })
 
   it('shares tokens through the KV cache when one is given', async () => {
-    const stored = new Map<string, string>()
-    const kv = {
-      get: vi.fn(async (key: string) => (stored.has(key) ? JSON.parse(stored.get(key)!) : null)),
-      put: vi.fn(async (key: string, value: string) => {
-        stored.set(key, value)
-      }),
-      delete: vi.fn(async () => undefined),
-    }
-    const factory = createClientFactory({ tokenCache: kv, maxAttempts: 1 })
+    const kv = new MemoryKv()
+    const keyring = await testKeyring()
+    const factory = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
     steveGet('/stock', () => json({ data: [] }))
     const outcome = await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: factory })
     expect(outcome.ok).toBe(true)
-    expect([...stored.keys()][0]).toMatch(/^steve-token:tenant-sandbox:sandbox:/)
+    expect([...kv.data.keys()][0]).toMatch(/^steve-token:tenant-sandbox:sandbox:/)
     const tokenCalls = countTokenCalls()
-    const again = createClientFactory({ tokenCache: kv, maxAttempts: 1 })
+    const again = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
     expect((await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: again })).ok).toBe(true)
     expect(tokenCalls()).toBe(0)
   })
@@ -168,18 +164,19 @@ describe('createClientFactory', () => {
 describe('api_budget_status', () => {
   it('compares this instance usage with the cap from the order setting', async () => {
     const budget = createBudgetTracker()
-    budget.record('tenant-both', 'prod', { 'GET /order': 1_250 })
+    await budget.record('tenant-both', 'prod', { 'GET /order': 1_250 })
     const result = resultOf(await call('api_budget_status', { env: 'prod' }, { tenant: bothEnvTenant, budget }))
     expect(result).toMatchObject({
       env: 'prod',
       windowDays: 14,
       ordersPer14Days: 50,
+      ordersSource: 'override',
       cap: 15_000,
       used: 1_250,
       remaining: 13_750,
       percentUsed: 8.3,
       byEndpoint: { 'GET /order': 1_250 },
-      scope: 'this server instance only',
+      note: expect.stringContaining('set by hand'),
       countedSince: expect.any(String),
     })
   })
@@ -192,7 +189,65 @@ describe('api_budget_status', () => {
 
   it('never reports a negative remainder', async () => {
     const budget = createBudgetTracker()
-    budget.record('tenant-sandbox', 'sandbox', { 'GET /order': 12_000 })
+    await budget.record('tenant-sandbox', 'sandbox', { 'GET /order': 12_000 })
     expect(resultOf(await call('api_budget_status', {}, { budget })).remaining).toBe(0)
+  })
+
+  it('takes the order count from the counter and says when Steve counted it', async () => {
+    const outcome = await runTool(
+      'api_budget_status',
+      {},
+      {
+        tenant: sandboxOnlyTenant,
+        createClient: createClientFactory({ maxAttempts: 1 }),
+        budget: createBudgetTracker(),
+        orderCount: async () => ({ count: 20, source: 'steve', countedAt: '2026-12-15T09:00:00.000Z', stale: true }),
+      },
+    )
+    expect(resultOf(outcome)).toMatchObject({
+      ordersPer14Days: 20,
+      ordersSource: 'steve',
+      cap: 12_000,
+      ordersCountedAt: '2026-12-15T09:00:00.000Z',
+      ordersStale: true,
+      note: expect.stringContaining('once a day'),
+    })
+  })
+
+  it('assumes no orders while the count is unknown', async () => {
+    const result = resultOf(await call('api_budget_status', {}))
+    expect(result).toMatchObject({ ordersPer14Days: 0, ordersSource: 'none', note: expect.stringContaining('not known yet') })
+    expect(result.ordersCountedAt).toBeUndefined()
+    expect(result.ordersStale).toBeUndefined()
+  })
+
+  it('still answers when recording the request count fails', async () => {
+    const budget = {
+      record: vi.fn(async () => {
+        throw new Error('D1 down')
+      }),
+      usage: async () => ({ total: 0, byEndpoint: {} }),
+    }
+    expect((await call('api_budget_status', {}, { budget })).ok).toBe(true)
+    expect(budget.record).toHaveBeenCalledOnce()
+  })
+
+  it('logs a lost budget record with the error kind only', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const budget = {
+      record: vi.fn(async () => {
+        throw new TypeError('D1 down for tenant-sandbox secret-detail')
+      }),
+      usage: async () => ({ total: 0, byEndpoint: {} }),
+    }
+    try {
+      expect((await call('api_budget_status', {}, { budget })).ok).toBe(true)
+      expect(warn).toHaveBeenCalledOnce()
+      const line = String(warn.mock.calls[0][0])
+      expect(JSON.parse(line)).toEqual({ level: 'warn', event: 'budget.record_failed', errorKind: 'TypeError' })
+      expect(line).not.toContain('secret-detail')
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

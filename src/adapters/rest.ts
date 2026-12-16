@@ -5,6 +5,7 @@
  */
 
 import type { BudgetTracker } from '../budget.js'
+import type { OrderCounter } from '../order-count.js'
 import { ToolError, httpStatusFor, toToolError, type ToolErrorBody } from '../errors.js'
 import type { TenantResolver } from '../tenant.js'
 import type { AuditSink, ToolDefinition } from '../tools/define.js'
@@ -16,6 +17,7 @@ export interface RestDeps {
   createClient: ClientFactory
   audit?: AuditSink
   budget?: BudgetTracker
+  orderCount?: OrderCounter
   tools?: readonly ToolDefinition[]
 }
 
@@ -86,7 +88,7 @@ export async function handleRest(request: Request, deps: RestDeps): Promise<Resp
 
   const tenant = await deps.resolveTenant(request)
   if (!tenant) {
-    const error = new ToolError('unauthorized', 'Sign in first: send your access token as "Authorization: Bearer <token>".')
+    const error = new ToolError('unauthorized', 'Send an API key from the settings page as "Authorization: Bearer <key>".')
     return errorResponse(error.toBody(), { 'WWW-Authenticate': 'Bearer' })
   }
   let input: unknown
@@ -98,7 +100,7 @@ export async function handleRest(request: Request, deps: RestDeps): Promise<Resp
   const outcome = await runTool(
     match[1],
     input,
-    { tenant, createClient: deps.createClient, audit: deps.audit, budget: deps.budget },
+    { tenant, createClient: deps.createClient, audit: deps.audit, budget: deps.budget, orderCount: deps.orderCount },
     tools,
   )
   return outcome.ok ? Response.json({ env: outcome.env, result: outcome.result }) : errorResponse(outcome.error)
