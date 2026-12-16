@@ -26,6 +26,14 @@ describe('wrangler.jsonc rate limits', () => {
     })
   })
 
+  it('limits credential saves to 5 per 60 seconds per key', () => {
+    expect(wranglerConfig().ratelimits).toContainEqual({
+      name: 'CREDENTIAL_SAVE_LIMITER',
+      namespace_id: expect.stringMatching(/^[1-9]\d*$/),
+      simple: { limit: 5, period: 60 },
+    })
+  })
+
   it('gives every rate limit binding its own namespace id', () => {
     const ids = (wranglerConfig().ratelimits ?? []).map((binding) => binding.namespace_id)
     expect(ids.length).toBeGreaterThan(0)

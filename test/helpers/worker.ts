@@ -40,7 +40,7 @@ export interface Harness {
   oauthKv: MemoryKv
   mails: Mail[]
   /** Stand-ins for the Rate Limiting bindings (limits as in wrangler.jsonc). */
-  limiters: { signin: FakeRateLimiter }
+  limiters: { signin: FakeRateLimiter; credentialSave: FakeRateLimiter }
   fetch(request: Request): Promise<Response>
   /** A browser behind `ip` (sent as CF-Connecting-IP); null sends no such header. */
   browser(ip?: string | null): Browser
@@ -71,7 +71,7 @@ export function createHarness(overrides: Partial<Record<string, unknown>> = {}):
   const d1 = new SqliteD1()
   const tokenCache = new MemoryKv()
   const oauthKv = new MemoryKv()
-  const limiters = { signin: new FakeRateLimiter(10) }
+  const limiters = { signin: new FakeRateLimiter(10), credentialSave: new FakeRateLimiter(5) }
   const env = {
     DB: d1.asD1(),
     TOKEN_CACHE: tokenCache,
@@ -80,6 +80,7 @@ export function createHarness(overrides: Partial<Record<string, unknown>> = {}):
     BREVO_API_KEY: 'xkeysib-test',
     PUBLIC_URL: BASE,
     SIGNIN_IP_LIMITER: limiters.signin,
+    CREDENTIAL_SAVE_LIMITER: limiters.credentialSave,
     ...overrides,
   } as unknown as Env
   const mails = mailbox()

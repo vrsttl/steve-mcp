@@ -1,6 +1,6 @@
 import { getOAuthApi } from '@cloudflare/workers-oauth-provider'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { providerOptions } from '../../src/index.js'
 import { tenantTokenPrefix } from '../../src/kv-token-store.js'
@@ -310,5 +310,68 @@ describe('delete account', () => {
       const mcp = await h.fetch(new Request(`${BASE}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }))
       expect(mcp.status).toBe(401)
     }
+  })
+})
+
+describe('credential save limit', () => {
+  /** Steve accepts the credentials; counts every call to its token endpoint and GET /shop. */
+  function steveCalls(): { count: number } {
+    const calls = { count: 0 }
+    server.use(
+      http.post(TOKEN_URL.sandbox, () => {
+        calls.count++
+        return HttpResponse.json({ access_token: 'tok', token_type: 'Bearer', expires_in: 3600 })
+      }),
+      http.get(`${STEVE.sandbox}/shop`, () => {
+        calls.count++
+        return json({ data: [{ shopCode: 'SHOP1' }] })
+      }),
+    )
+    return calls
+  }
+
+  it('allows 5 saves per minute per tenant and answers the 6th with 429 without calling Steve', async () => {
+    const h = createHarness()
+    const { browser, csrf, tenantId } = await signIn(h)
+    const calls = steveCalls()
+    for (let i = 0; i < 5; i++) expect((await browser.fetch('/settings/credentials', { form: { ...CREDS, csrf } })).status).toBe(200)
+    const before = { calls: calls.count, budget: h.d1.rows('budget_counts') }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    let res: Response
+    try {
+      res = await browser.fetch('/settings/credentials', { form: { ...CREDS, clientSecret: 'new-secret', csrf } })
+      expect(warn.mock.calls.map((call) => JSON.parse(String(call[0])))).toEqual([
+        { level: 'warn', event: 'rate_limit.exceeded', limiter: 'CREDENTIAL_SAVE_LIMITER' },
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+    expect(res.status).toBe(429)
+    expect(res.headers.get('Retry-After')).toBe('60')
+    expect(await res.text()).toContain('Too many attempts, try again in a minute.')
+    expect(calls.count).toBe(before.calls)
+    expect(h.d1.rows('budget_counts')).toEqual(before.budget)
+    expect(h.limiters.credentialSave.keys).toEqual(Array(6).fill(tenantId))
+    // After the period it works again.
+    h.limiters.credentialSave.reset()
+    expect((await browser.fetch('/settings/credentials', { form: { ...CREDS, csrf } })).status).toBe(200)
+  })
+
+  it('counts per tenant: another tenant can still save', async () => {
+    const h = createHarness()
+    steveCheck()
+    const first = await signIn(h)
+    for (let i = 0; i < 5; i++) await first.browser.fetch('/settings/credentials', { form: { ...CREDS, csrf: first.csrf } })
+    expect((await first.browser.fetch('/settings/credentials', { form: { ...CREDS, csrf: first.csrf } })).status).toBe(429)
+    const second = await signIn(h, 'other@example.com')
+    expect((await second.browser.fetch('/settings/credentials', { form: { ...CREDS, csrf: second.csrf } })).status).toBe(200)
+  })
+
+  it('does not count an incomplete form, which never reaches Steve', async () => {
+    const h = createHarness()
+    const { browser, csrf } = await signIn(h)
+    const res = await browser.fetch('/settings/credentials', { form: { env: 'sandbox', clientId: 'x', csrf } })
+    expect(res.status).toBe(400)
+    expect(h.limiters.credentialSave.keys).toEqual([])
   })
 })
