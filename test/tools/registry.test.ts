@@ -5,8 +5,6 @@ import { createBudgetTracker } from '../../src/budget.js'
 import { createClientFactory } from '../../src/steve-client.js'
 import { defineTool, READ_ONLY } from '../../src/tools/define.js'
 import { TOOLS, findTool, runTool } from '../../src/tools/registry.js'
-import { testKeyring } from '../helpers/keys.js'
-import { MemoryKv } from '../helpers/kv.js'
 import { bothEnvTenant, noCredentialTenant, prodOnlyTenant, sandboxOnlyTenant } from '../fixtures/tenant.fixture.js'
 import { call, countTokenCalls, errorOf, json, resultOf, steveGet, useMsw } from '../helpers/steve.js'
 
@@ -135,21 +133,7 @@ describe('createClientFactory', () => {
     expect(factory(bothEnvTenant, 'prod').shopCode).toBe('PRODSHOP')
   })
 
-  it('shares tokens through the KV cache when one is given', async () => {
-    const kv = new MemoryKv()
-    const keyring = await testKeyring()
-    const factory = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
-    steveGet('/stock', () => json({ data: [] }))
-    const outcome = await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: factory })
-    expect(outcome.ok).toBe(true)
-    expect([...kv.data.keys()][0]).toMatch(/^steve-token:tenant-sandbox:sandbox:/)
-    const tokenCalls = countTokenCalls()
-    const again = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
-    expect((await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: again })).ok).toBe(true)
-    expect(tokenCalls()).toBe(0)
-  })
-
-  it('reuses a token across calls in one isolate when there is no KV', async () => {
+  it('reuses a token across calls in one process', async () => {
     steveGet('/stock', () => json({ data: [] }))
     const tokenCalls = countTokenCalls()
     const tenant = { ...sandboxOnlyTenant, credentials: { sandbox: { clientId: 'iso', clientSecret: 's', shopCode: 'S' } } }

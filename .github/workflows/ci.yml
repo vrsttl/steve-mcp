@@ -43,9 +43,6 @@ jobs:
       - name: Test with coverage
         run: pnpm test:coverage
 
-      - name: Build (wrangler dry run, no deploy)
-        run: pnpm build
-
       # CI-based SonarCloud analysis. Enabled once the SonarCloud project exists
       # (repo variable SONAR_ENABLED=true) and Automatic Analysis is turned off for it.
       - name: SonarCloud scan

@@ -2,11 +2,7 @@
  * Steve request budget. niceshops allows about 10 000 + 100 x orders requests
  * per 14 days per account.
  *
- * The D1 tracker is what the Worker uses: counts per tenant, environment,
- * endpoint and UTC day, summed over the last 14 days (rounded out to whole
- * days, so never under), shared by every isolate.
- * The memory tracker is the fallback when no database is wired (tests, tools
- * run outside the Worker).
+ * Counts live in memory, per process.
  */
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
@@ -76,56 +72,6 @@ export function createBudgetTracker(): BudgetTracker {
       }
       const usage: BudgetUsage = { total, byEndpoint }
       if (live.length > 0) usage.since = new Date(live[0].at).toISOString()
-      return usage
-    },
-  }
-}
-
-/**
- * Oldest day bucket still counted at `ms`: the day that holds the moment 14
- * days ago. Its bucket may also hold slightly older requests, so the sum can
- * run up to a day high but never drops a request that is still in the window.
- */
-function windowStartDay(ms: number): string {
-  return utcDay(ms - BUDGET_WINDOW_MS)
-}
-
-/** Counts in D1 (`budget_counts`), one row per tenant, env, endpoint and day. */
-export function createD1BudgetTracker(db: D1Database): BudgetTracker {
-  return {
-    async record(tenantId, env, counts, at = Date.now()) {
-      const positive = positiveCounts(counts)
-      if (positive.length === 0) return
-      const day = utcDay(at)
-      const upsert = db.prepare(
-        `INSERT INTO budget_counts (tenant_id, env, endpoint, day, count) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (tenant_id, env, endpoint, day) DO UPDATE SET count = count + excluded.count`,
-      )
-      await db.batch([
-        ...positive.map(([endpoint, n]) => upsert.bind(tenantId, env, endpoint, day, n)),
-        db
-          .prepare('DELETE FROM budget_counts WHERE tenant_id = ?1 AND env = ?2 AND day < ?3')
-          .bind(tenantId, env, windowStartDay(at)),
-      ])
-    },
-    async usage(tenantId, env, now = Date.now()) {
-      const { results } = await db
-        .prepare(
-          `SELECT endpoint, SUM(count) AS n, MIN(day) AS first_day FROM budget_counts
-           WHERE tenant_id = ?1 AND env = ?2 AND day >= ?3 GROUP BY endpoint ORDER BY endpoint`,
-        )
-        .bind(tenantId, env, windowStartDay(now))
-        .all<{ endpoint: string; n: number; first_day: string }>()
-      const byEndpoint: Record<string, number> = {}
-      let total = 0
-      let first: string | undefined
-      for (const row of results) {
-        byEndpoint[row.endpoint] = row.n
-        total += row.n
-        if (first === undefined || row.first_day < first) first = row.first_day
-      }
-      const usage: BudgetUsage = { total, byEndpoint }
-      if (first !== undefined) usage.since = `${first}T00:00:00.000Z`
       return usage
     },
   }

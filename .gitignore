@@ -2,8 +2,6 @@ node_modules/
 dist/
 coverage/
 .env
-.dev.vars
-.wrangler/
 *.log
 .DS_Store
 .claude-state.md
