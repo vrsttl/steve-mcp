@@ -18,12 +18,17 @@ import { sha256Hex } from '../crypto.js'
 import { TOO_MANY_ATTEMPTS, clientIp, rateLimited, withinLimit } from '../rate-limit.js'
 import type { Services } from '../services.js'
 import {
-  MAGIC_LINK_MAX_PER_WINDOW,
+  MAGIC_LINK_EMAIL_WINDOW_MS,
+  MAGIC_LINK_MAX_PER_EMAIL,
+  MAGIC_LINK_MAX_PER_EMAIL_AND_IP,
+  MAGIC_LINK_TTL_MS,
   consumeMagicLink,
   createMagicLink,
   deleteMagicLink,
   findMagicLink,
-  recentLinkCount,
+  linksForEmail,
+  linksForEmailAndIp,
+  type LinkWindow,
   type MagicLink,
   type MagicLinkPurpose,
 } from '../store/magic-links.js'
@@ -44,6 +49,11 @@ export async function currentUser(s: Services, request: Request): Promise<{ user
   return user ? { user, session } : undefined
 }
 
+/** Seconds until the oldest link of a full window ages out of it. */
+function secondsUntilFree(window: LinkWindow, windowMs: number, now: number): number {
+  return Math.max(1, Math.ceil(((window.oldest as number) + windowMs - now) / 1000))
+}
+
 /** Steps 1: create the link, email it, answer "check your email". */
 export async function startSignIn(
   s: Services,
@@ -61,11 +71,24 @@ export async function startSignIn(
   if (!(await withinLimit(s.env.SIGNIN_IP_LIMITER, ipHash))) {
     return rateLimited('SIGNIN_IP_LIMITER', `${TOO_MANY_ATTEMPTS}${retry}`, undefined, headers)
   }
-  if ((await recentLinkCount(s.db, email, now)) >= MAGIC_LINK_MAX_PER_WINDOW) {
-    return messagePage(
-      'Check your inbox',
+  // Per address and IP, so a third party cannot lock the owner out from the owner's own connection.
+  const fromHere = await linksForEmailAndIp(s.db, email, ipHash, now)
+  if (fromHere.count >= MAGIC_LINK_MAX_PER_EMAIL_AND_IP) {
+    return rateLimited(
+      'SIGNIN_EMAIL_IP',
       `We already sent several sign-in links to this address in the last 15 minutes. Use the newest one, check your spam folder, or try again in 15 minutes.${retry}`,
-      { status: 429, headers },
+      secondsUntilFree(fromHere, MAGIC_LINK_TTL_MS, now),
+      headers,
+    )
+  }
+  // Per address from anywhere, so one inbox cannot be flooded from many IPs.
+  const toAddress = await linksForEmail(s.db, email, now)
+  if (toAddress.count >= MAGIC_LINK_MAX_PER_EMAIL) {
+    return rateLimited(
+      'SIGNIN_EMAIL',
+      `Too many sign-in links were requested for this address in the last hour. Use the newest one, check your spam folder, or try again later.${retry}`,
+      secondsUntilFree(toAddress, MAGIC_LINK_EMAIL_WINDOW_MS, now),
+      headers,
     )
   }
   const { nonce, cookie } = await signinNonce(s.keyring, request)
@@ -75,6 +98,7 @@ export async function startSignIn(
       email,
       purpose,
       nonceHash: await sha256Hex(nonce),
+      ipHash,
       authRequest: options.authRequest && JSON.stringify(options.authRequest),
     },
     now,

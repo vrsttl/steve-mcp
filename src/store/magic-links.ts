@@ -3,13 +3,19 @@
  * SHA-256 hash, works once, for 15 minutes, and only in the browser that asked
  * for it: the row keeps the hash of a nonce that browser holds in a signed
  * cookie. Opening the link (GET) never uses it up; only the POST does.
+ * The row also keeps a keyed hash of the requesting IP, for the per address
+ * and IP limit (never the IP itself).
  */
 
 import { randomToken, sha256Hex } from '../crypto.js'
 
 export const MAGIC_LINK_TTL_MS = 15 * 60 * 1000
-/** Links one email may request within MAGIC_LINK_TTL_MS before we stop sending. */
-export const MAGIC_LINK_MAX_PER_WINDOW = 3
+/** Links one email may get from one IP within MAGIC_LINK_TTL_MS. */
+export const MAGIC_LINK_MAX_PER_EMAIL_AND_IP = 3
+/** Window of the per-email cap, across all IPs. */
+export const MAGIC_LINK_EMAIL_WINDOW_MS = 60 * 60 * 1000
+/** Links one email may get within MAGIC_LINK_EMAIL_WINDOW_MS, from any IP. */
+export const MAGIC_LINK_MAX_PER_EMAIL = 10
 /** Used or expired rows are deleted after this long. */
 const RETENTION_MS = 24 * 60 * 60 * 1000
 
@@ -40,7 +46,15 @@ export interface NewMagicLink {
   email: string
   purpose: MagicLinkPurpose
   nonceHash: string
+  /** Keyring.hashIp of the requesting client. */
+  ipHash: string
   authRequest?: string
+}
+
+/** Links in a window and when the oldest of them was created (null when none). */
+export interface LinkWindow {
+  count: number
+  oldest: number | null
 }
 
 /** Create a link; returns the token for the email (never stored). */
@@ -50,10 +64,19 @@ export async function createMagicLink(db: D1Database, link: NewMagicLink, now: n
     db.prepare('DELETE FROM magic_link_tokens WHERE expires_at < ?1').bind(now - RETENTION_MS),
     db
       .prepare(
-        `INSERT INTO magic_link_tokens (token_hash, email, purpose, nonce_hash, auth_request, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+        `INSERT INTO magic_link_tokens (token_hash, email, purpose, nonce_hash, ip_hash, auth_request, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
       )
-      .bind(await sha256Hex(token), link.email, link.purpose, link.nonceHash, link.authRequest ?? null, now, now + MAGIC_LINK_TTL_MS),
+      .bind(
+        await sha256Hex(token),
+        link.email,
+        link.purpose,
+        link.nonceHash,
+        link.ipHash,
+        link.authRequest ?? null,
+        now,
+        now + MAGIC_LINK_TTL_MS,
+      ),
   ])
   return token
 }
@@ -63,13 +86,22 @@ export async function deleteMagicLink(db: D1Database, token: string): Promise<vo
   await db.prepare('DELETE FROM magic_link_tokens WHERE token_hash = ?1').bind(await sha256Hex(token)).run()
 }
 
-/** Links requested for this email in the last MAGIC_LINK_TTL_MS. */
-export async function recentLinkCount(db: D1Database, email: string, now: number = Date.now()): Promise<number> {
+/** Links sent to this email from this IP (hash) in the last MAGIC_LINK_TTL_MS. */
+export async function linksForEmailAndIp(db: D1Database, email: string, ipHash: string, now: number = Date.now()): Promise<LinkWindow> {
   const row = await db
-    .prepare('SELECT COUNT(*) AS n FROM magic_link_tokens WHERE email = ?1 AND created_at > ?2')
-    .bind(email, now - MAGIC_LINK_TTL_MS)
-    .first<{ n: number }>()
-  return (row as { n: number }).n
+    .prepare('SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM magic_link_tokens WHERE email = ?1 AND ip_hash = ?2 AND created_at > ?3')
+    .bind(email, ipHash, now - MAGIC_LINK_TTL_MS)
+    .first<LinkWindow>()
+  return row as LinkWindow
+}
+
+/** Links sent to this email from any IP in the last MAGIC_LINK_EMAIL_WINDOW_MS. */
+export async function linksForEmail(db: D1Database, email: string, now: number = Date.now()): Promise<LinkWindow> {
+  const row = await db
+    .prepare('SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM magic_link_tokens WHERE email = ?1 AND created_at > ?2')
+    .bind(email, now - MAGIC_LINK_EMAIL_WINDOW_MS)
+    .first<LinkWindow>()
+  return row as LinkWindow
 }
 
 /** Look a link up by its token, in whatever state it is. */

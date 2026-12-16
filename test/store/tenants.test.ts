@@ -177,7 +177,11 @@ describe('deleteTenantData', () => {
     for (const user of [gone, kept]) {
       const t = user.tenantId
       await saveCredentials(d1.asD1(), keyring, t, 'prod', prodCredentials)
-      d1.db.prepare("INSERT INTO magic_link_tokens VALUES (?, ?, 'settings', 'n', NULL, 0, 1, NULL)").run(`h-${t}`, user.email)
+      d1.db
+        .prepare(
+          "INSERT INTO magic_link_tokens (token_hash, email, purpose, nonce_hash, auth_request, created_at, expires_at) VALUES (?, ?, 'settings', 'n', NULL, 0, 1)",
+        )
+        .run(`h-${t}`, user.email)
       d1.db.prepare("INSERT INTO api_keys (id, tenant_id, user_id, name, key_hash, prefix, created_at) VALUES (?, ?, ?, 'k', ?, 'p', 0)").run(`k-${t}`, t, user.id, `kh-${t}`)
       d1.db.prepare("INSERT INTO budget_counts VALUES (?, 'prod', 'GET /order', '2026-12-01', 1)").run(t)
       d1.db.prepare("INSERT INTO order_count_cache VALUES (?, 'prod', '2026-12-01', 'ok', 0, 1, 0)").run(t)
