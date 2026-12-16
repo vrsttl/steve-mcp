@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
+import { createApiKey, revokeApiKey } from '../src/store/api-keys.js'
+import { saveCredentials, signInUser } from '../src/store/tenants.js'
 import {
-  DEFAULT_ORDERS_PER_14_DAYS,
+  bearerToken,
   constantTimeEqual,
+  createApiKeyTenantResolver,
   createDevTenantLoader,
   createDevTenantResolver,
   devTenantFromEnv,
+  loadTenantForUser,
   resolveSteveEnv,
 } from '../src/tenant.js'
 import {
@@ -16,6 +20,8 @@ import {
   prodOnlyTenant,
   sandboxOnlyTenant,
 } from './fixtures/tenant.fixture.js'
+import { SqliteD1 } from './helpers/d1.js'
+import { testKeyring } from './helpers/keys.js'
 
 function request(authorization?: string): Request {
   return new Request('https://mcp.example/mcp', {
@@ -55,7 +61,7 @@ describe('devTenantFromEnv', () => {
         sandbox: { clientId: 'sb-client', clientSecret: 'sb-secret', shopCode: 'SBSHOP' },
         prod: { clientId: 'prod-client', clientSecret: 'prod-secret', shopCode: 'PRODSHOP' },
       },
-      settings: { ordersPer14Days: 40 },
+      settings: { ordersOverride: 40 },
     })
   })
 
@@ -63,14 +69,14 @@ describe('devTenantFromEnv', () => {
     expect(devTenantFromEnv(devEnvTokenOnly)).toEqual({
       tenantId: 'dev',
       credentials: {},
-      settings: { ordersPer14Days: DEFAULT_ORDERS_PER_14_DAYS },
+      settings: {},
     })
-    expect(devTenantFromEnv({})).toEqual({ tenantId: 'dev', credentials: {}, settings: { ordersPer14Days: 0 } })
+    expect(devTenantFromEnv({})).toEqual({ tenantId: 'dev', credentials: {}, settings: {} })
   })
 
   it('ignores an order count that is not a non-negative integer', () => {
     for (const raw of ['-1', '2.5', 'many']) {
-      expect(devTenantFromEnv({ ...devEnvFull, DEV_TENANT_ORDERS_PER_14_DAYS: raw }).settings.ordersPer14Days).toBe(0)
+      expect(devTenantFromEnv({ ...devEnvFull, DEV_TENANT_ORDERS_PER_14_DAYS: raw }).settings).toEqual({})
     }
   })
 })
@@ -110,5 +116,47 @@ describe('constantTimeEqual', () => {
     expect(await constantTimeEqual('abc', 'abc')).toBe(true)
     expect(await constantTimeEqual('abc', 'abd')).toBe(false)
     expect(await constantTimeEqual('abc', 'abcd')).toBe(false)
+  })
+})
+
+describe('bearerToken', () => {
+  it('reads a bearer token case-insensitively and ignores other schemes', () => {
+    expect(bearerToken(request('Bearer  abc '))).toBe('abc')
+    expect(bearerToken(request('bearer abc'))).toBe('abc')
+    expect(bearerToken(request('Basic abc'))).toBeUndefined()
+    expect(bearerToken(request('Bearer '))).toBeUndefined()
+    expect(bearerToken(request())).toBeUndefined()
+  })
+})
+
+describe('loadTenantForUser', () => {
+  it("loads the user's tenant and refuses a tenant the user does not belong to", async () => {
+    const d1 = new SqliteD1()
+    const keyring = await testKeyring()
+    const a = await signInUser(d1.asD1(), 'a@example.com')
+    const b = await signInUser(d1.asD1(), 'b@example.com')
+    expect((await loadTenantForUser(d1.asD1(), keyring, a.id, a.tenantId))?.tenantId).toBe(a.tenantId)
+    expect(await loadTenantForUser(d1.asD1(), keyring, a.id, b.tenantId)).toBeUndefined()
+    expect(await loadTenantForUser(d1.asD1(), keyring, 'usr_gone', a.tenantId)).toBeUndefined()
+  })
+})
+
+describe('createApiKeyTenantResolver', () => {
+  it("maps an API key to its tenant's credentials and nothing else", async () => {
+    const d1 = new SqliteD1()
+    const keyring = await testKeyring()
+    const a = await signInUser(d1.asD1(), 'a@example.com')
+    const b = await signInUser(d1.asD1(), 'b@example.com')
+    await saveCredentials(d1.asD1(), keyring, a.tenantId, 'prod', { clientId: 'a-id', clientSecret: 'a-s', shopCode: 'A' })
+    await saveCredentials(d1.asD1(), keyring, b.tenantId, 'prod', { clientId: 'b-id', clientSecret: 'b-s', shopCode: 'B' })
+    const keyA = await createApiKey(d1.asD1(), { tenantId: a.tenantId, userId: a.id }, 'a')
+    const keyB = await createApiKey(d1.asD1(), { tenantId: b.tenantId, userId: b.id }, 'b')
+    const resolve = createApiKeyTenantResolver(d1.asD1(), keyring)
+    expect((await resolve(request(`Bearer ${keyA.key}`)))?.credentials.prod?.clientId).toBe('a-id')
+    expect((await resolve(request(`Bearer ${keyB.key}`)))?.credentials.prod?.clientId).toBe('b-id')
+    expect(await resolve(request())).toBeUndefined()
+    expect(await resolve(request('Bearer smcp_wrong'))).toBeUndefined()
+    await revokeApiKey(d1.asD1(), a.tenantId, keyA.id)
+    expect(await resolve(request(`Bearer ${keyA.key}`))).toBeUndefined()
   })
 })

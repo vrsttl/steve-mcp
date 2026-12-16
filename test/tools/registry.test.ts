@@ -81,10 +81,10 @@ describe('runTool', () => {
     const budget = createBudgetTracker()
     steveGet('/stock', () => json({ data: [] }))
     expect((await call('stock_get', { productNumbers: ['x'] }, { budget })).ok).toBe(true)
-    expect(budget.usage('tenant-sandbox', 'sandbox').byEndpoint).toEqual({ 'POST token': 1, 'GET /stock': 1 })
+    expect((await budget.usage('tenant-sandbox', 'sandbox')).byEndpoint).toEqual({ 'POST token': 1, 'GET /stock': 1 })
     steveGet('/stock', () => json({}, 500))
     expect(errorOf(await call('stock_get', { productNumbers: ['x'] }, { budget })).code).toBe('steve_unavailable')
-    expect(budget.usage('tenant-sandbox', 'sandbox').byEndpoint['GET /stock']).toBe(2)
+    expect((await budget.usage('tenant-sandbox', 'sandbox')).byEndpoint['GET /stock']).toBe(2)
   })
 
   it('audits successes and failures', async () => {
@@ -164,18 +164,19 @@ describe('createClientFactory', () => {
 describe('api_budget_status', () => {
   it('compares this instance usage with the cap from the order setting', async () => {
     const budget = createBudgetTracker()
-    budget.record('tenant-both', 'prod', { 'GET /order': 1_250 })
+    await budget.record('tenant-both', 'prod', { 'GET /order': 1_250 })
     const result = resultOf(await call('api_budget_status', { env: 'prod' }, { tenant: bothEnvTenant, budget }))
     expect(result).toMatchObject({
       env: 'prod',
       windowDays: 14,
       ordersPer14Days: 50,
+      ordersSource: 'override',
       cap: 15_000,
       used: 1_250,
       remaining: 13_750,
       percentUsed: 8.3,
       byEndpoint: { 'GET /order': 1_250 },
-      scope: 'this server instance only',
+      note: expect.stringContaining('set by hand'),
       countedSince: expect.any(String),
     })
   })
@@ -188,7 +189,46 @@ describe('api_budget_status', () => {
 
   it('never reports a negative remainder', async () => {
     const budget = createBudgetTracker()
-    budget.record('tenant-sandbox', 'sandbox', { 'GET /order': 12_000 })
+    await budget.record('tenant-sandbox', 'sandbox', { 'GET /order': 12_000 })
     expect(resultOf(await call('api_budget_status', {}, { budget })).remaining).toBe(0)
+  })
+
+  it('takes the order count from the counter and says when Steve counted it', async () => {
+    const outcome = await runTool(
+      'api_budget_status',
+      {},
+      {
+        tenant: sandboxOnlyTenant,
+        createClient: createClientFactory({ maxAttempts: 1 }),
+        budget: createBudgetTracker(),
+        orderCount: async () => ({ count: 20, source: 'steve', countedAt: '2026-12-15T09:00:00.000Z', stale: true }),
+      },
+    )
+    expect(resultOf(outcome)).toMatchObject({
+      ordersPer14Days: 20,
+      ordersSource: 'steve',
+      cap: 12_000,
+      ordersCountedAt: '2026-12-15T09:00:00.000Z',
+      ordersStale: true,
+      note: expect.stringContaining('once a day'),
+    })
+  })
+
+  it('assumes no orders while the count is unknown', async () => {
+    const result = resultOf(await call('api_budget_status', {}))
+    expect(result).toMatchObject({ ordersPer14Days: 0, ordersSource: 'none', note: expect.stringContaining('not known yet') })
+    expect(result.ordersCountedAt).toBeUndefined()
+    expect(result.ordersStale).toBeUndefined()
+  })
+
+  it('still answers when recording the request count fails', async () => {
+    const budget = {
+      record: vi.fn(async () => {
+        throw new Error('D1 down')
+      }),
+      usage: async () => ({ total: 0, byEndpoint: {} }),
+    }
+    expect((await call('api_budget_status', {}, { budget })).ok).toBe(true)
+    expect(budget.record).toHaveBeenCalledOnce()
   })
 })

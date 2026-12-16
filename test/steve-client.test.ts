@@ -10,7 +10,7 @@ import { MemoryKv } from './helpers/kv.js'
 const tenant: Tenant = {
   tenantId: 't',
   credentials: { prod: { clientId: 'a', clientSecret: 'b', shopCode: 'S' } },
-  settings: { ordersPer14Days: 0 },
+  settings: {},
 }
 
 describe('createClientFactory', () => {

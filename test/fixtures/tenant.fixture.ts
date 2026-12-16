@@ -6,25 +6,25 @@ export const prodCredentials = { clientId: 'prod-client', clientSecret: 'prod-se
 export const bothEnvTenant: Tenant = {
   tenantId: 'tenant-both',
   credentials: { sandbox: sandboxCredentials, prod: prodCredentials },
-  settings: { ordersPer14Days: 50 },
+  settings: { ordersOverride: 50 },
 }
 
 export const prodOnlyTenant: Tenant = {
   tenantId: 'tenant-prod',
   credentials: { prod: prodCredentials },
-  settings: { ordersPer14Days: 0 },
+  settings: {},
 }
 
 export const sandboxOnlyTenant: Tenant = {
   tenantId: 'tenant-sandbox',
   credentials: { sandbox: sandboxCredentials },
-  settings: { ordersPer14Days: 0 },
+  settings: {},
 }
 
 export const noCredentialTenant: Tenant = {
   tenantId: 'tenant-empty',
   credentials: {},
-  settings: { ordersPer14Days: 0 },
+  settings: {},
 }
 
 /** Worker env for the dev tenant resolver, sandbox and prod both set. */
