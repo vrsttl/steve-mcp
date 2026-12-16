@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { MAGIC_LINK_EMAIL_WINDOW_MS, MAGIC_LINK_TTL_MS } from '../../src/store/magic-links.js'
 import { useMsw } from '../helpers/steve.js'
 import { BROWSER_IP, authorizePath, createHarness, handleFrom, pkce, registerClient, type Browser, type Harness } from '../helpers/worker.js'
 
@@ -90,5 +91,79 @@ describe('per-IP sign-in limit', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+})
+
+/** Run `fn` with console.warn captured; returns the parsed warning lines. */
+async function warnings(fn: () => Promise<void>): Promise<Array<Record<string, unknown>>> {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  try {
+    await fn()
+    return warn.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
+  } finally {
+    warn.mockRestore()
+  }
+}
+
+describe('per-address sign-in limits', () => {
+  it('keys the 3 per 15 minutes limit on address and IP, so another IP can still sign the owner in', async () => {
+    const h = createHarness()
+    const attacker = h.browser('203.0.113.66')
+    for (let i = 0; i < 3; i++) expect((await login(attacker, 'owner@example.com')).status).toBe(200)
+    let res: Response | undefined
+    const logged = await warnings(async () => {
+      res = await login(attacker, 'owner@example.com')
+    })
+    expect(res?.status).toBe(429)
+    const retryAfter = Number(res?.headers.get('Retry-After'))
+    expect(retryAfter).toBeGreaterThan(MAGIC_LINK_TTL_MS / 1000 - 60)
+    expect(retryAfter).toBeLessThanOrEqual(MAGIC_LINK_TTL_MS / 1000)
+    expect(await res?.text()).toContain('in the last 15 minutes')
+    expect(logged).toEqual([{ level: 'warn', event: 'rate_limit.exceeded', limiter: 'SIGNIN_EMAIL_IP' }])
+    expect(h.mails).toHaveLength(3)
+    // The owner, from their own connection, is not locked out.
+    expect((await login(h.browser(), 'owner@example.com')).status).toBe(200)
+    expect(h.mails).toHaveLength(4)
+  })
+
+  it('caps one address at 10 links per hour, from any number of IPs', async () => {
+    const h = createHarness()
+    for (let i = 0; i < 10; i++) expect((await login(h.browser(`203.0.113.${i}`), 'owner@example.com')).status).toBe(200)
+    let res: Response | undefined
+    const logged = await warnings(async () => {
+      res = await login(h.browser('198.51.100.200'), 'owner@example.com')
+    })
+    expect(res?.status).toBe(429)
+    const retryAfter = Number(res?.headers.get('Retry-After'))
+    expect(retryAfter).toBeGreaterThan(MAGIC_LINK_EMAIL_WINDOW_MS / 1000 - 60)
+    expect(retryAfter).toBeLessThanOrEqual(MAGIC_LINK_EMAIL_WINDOW_MS / 1000)
+    expect(await res?.text()).toContain('in the last hour')
+    expect(logged).toEqual([{ level: 'warn', event: 'rate_limit.exceeded', limiter: 'SIGNIN_EMAIL' }])
+    expect(h.mails).toHaveLength(10)
+    expect(h.d1.rows('magic_link_tokens')).toHaveLength(10)
+    // Other addresses are not affected.
+    expect((await login(h.browser('198.51.100.200'), 'someone@example.com')).status).toBe(200)
+  })
+
+  it('tells the user to start again from the app when /authorize hits an address limit', async () => {
+    const h = createHarness()
+    const browser = h.browser()
+    for (let i = 0; i < 3; i++) await login(browser, 'ops@example.com')
+    const res = await approveWithEmail(h, browser, 'ops@example.com')
+    expect(res.status).toBe(429)
+    expect(await res.text()).toContain('Start connecting again from your app.')
+  })
+
+  it('stores only a keyed hash of the IP with the link', async () => {
+    const h = createHarness()
+    await login(h.browser(), 'a@example.com')
+    await login(h.browser(), 'b@example.com')
+    await login(h.browser('203.0.113.9'), 'c@example.com')
+    const rows = h.d1.rows('magic_link_tokens')
+    expect(rows[0].ip_hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(rows[1].ip_hash).toBe(rows[0].ip_hash)
+    expect(rows[2].ip_hash).not.toBe(rows[0].ip_hash)
+    expect(JSON.stringify(rows)).not.toContain(BROWSER_IP)
+    expect(JSON.stringify(rows)).not.toContain('203.0.113.9')
   })
 })

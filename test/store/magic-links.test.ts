@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import { sha256Hex } from '../../src/crypto.js'
 import {
+  MAGIC_LINK_EMAIL_WINDOW_MS,
   MAGIC_LINK_TTL_MS,
   consumeMagicLink,
   createMagicLink,
   findMagicLink,
-  recentLinkCount,
+  linksForEmail,
+  linksForEmailAndIp,
 } from '../../src/store/magic-links.js'
 import { SqliteD1 } from '../helpers/d1.js'
 
@@ -15,7 +17,7 @@ const T0 = 1_800_000_000_000
 describe('magic links', () => {
   it('stores only the hash of the token, with a 15 minute expiry', async () => {
     const d1 = new SqliteD1()
-    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh' }, T0)
+    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh', ipHash: 'ip-a' }, T0)
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
     const [row] = d1.rows('magic_link_tokens')
     expect(row).toEqual({
@@ -23,6 +25,7 @@ describe('magic links', () => {
       email: 'a@example.com',
       purpose: 'settings',
       nonce_hash: 'nh',
+      ip_hash: 'ip-a',
       auth_request: null,
       created_at: T0,
       expires_at: T0 + MAGIC_LINK_TTL_MS,
@@ -35,7 +38,7 @@ describe('magic links', () => {
     const d1 = new SqliteD1()
     const token = await createMagicLink(
       d1.asD1(),
-      { email: 'a@example.com', purpose: 'oauth', nonceHash: 'nh', authRequest: '{"clientId":"c"}' },
+      { email: 'a@example.com', purpose: 'oauth', nonceHash: 'nh', ipHash: 'ip-a', authRequest: '{"clientId":"c"}' },
       T0,
     )
     expect(await findMagicLink(d1.asD1(), token)).toEqual({
@@ -51,7 +54,7 @@ describe('magic links', () => {
 
   it('is consumed exactly once and shows as used afterwards', async () => {
     const d1 = new SqliteD1()
-    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh' }, T0)
+    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh', ipHash: 'ip-a' }, T0)
     const hash = await sha256Hex(token)
     expect(await consumeMagicLink(d1.asD1(), hash, T0 + 1000)).toBe(true)
     expect(await consumeMagicLink(d1.asD1(), hash, T0 + 2000)).toBe(false)
@@ -60,26 +63,42 @@ describe('magic links', () => {
 
   it('cannot be consumed once expired, and is cleaned up a day later', async () => {
     const d1 = new SqliteD1()
-    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh' }, T0)
+    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh', ipHash: 'ip-a' }, T0)
     expect(await consumeMagicLink(d1.asD1(), await sha256Hex(token), T0 + MAGIC_LINK_TTL_MS)).toBe(false)
-    await createMagicLink(d1.asD1(), { email: 'b@example.com', purpose: 'settings', nonceHash: 'nh' }, T0 + 2 * 24 * 60 * 60 * 1000)
+    await createMagicLink(d1.asD1(), { email: 'b@example.com', purpose: 'settings', nonceHash: 'nh', ipHash: 'ip-a' }, T0 + 2 * 24 * 60 * 60 * 1000)
     expect(d1.rows('magic_link_tokens').map((r) => r.email)).toEqual(['b@example.com'])
   })
 
-  it('counts recent links per email', async () => {
+  it('counts links per email and IP hash over the last 15 minutes, with the oldest one', async () => {
     const d1 = new SqliteD1()
-    for (const at of [T0 - MAGIC_LINK_TTL_MS, T0 - 1000, T0]) {
-      await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh' }, at)
-    }
-    await createMagicLink(d1.asD1(), { email: 'b@example.com', purpose: 'settings', nonceHash: 'nh' }, T0)
-    expect(await recentLinkCount(d1.asD1(), 'a@example.com', T0)).toBe(2)
-    expect(await recentLinkCount(d1.asD1(), 'c@example.com', T0)).toBe(0)
+    const link = (email: string, ipHash: string, at: number) =>
+      createMagicLink(d1.asD1(), { email, purpose: 'settings', nonceHash: 'nh', ipHash }, at)
+    for (const at of [T0 - MAGIC_LINK_TTL_MS, T0 - 5000, T0 - 1000]) await link('a@example.com', 'ip-a', at)
+    await link('a@example.com', 'ip-b', T0)
+    await link('b@example.com', 'ip-a', T0)
+    expect(await linksForEmailAndIp(d1.asD1(), 'a@example.com', 'ip-a', T0)).toEqual({ count: 2, oldest: T0 - 5000 })
+    expect(await linksForEmailAndIp(d1.asD1(), 'a@example.com', 'ip-b', T0)).toEqual({ count: 1, oldest: T0 })
+    expect(await linksForEmailAndIp(d1.asD1(), 'c@example.com', 'ip-a', T0)).toEqual({ count: 0, oldest: null })
+  })
+
+  it('counts links per email from every IP over the last hour, with the oldest one', async () => {
+    const d1 = new SqliteD1()
+    const link = (email: string, ipHash: string, at: number) =>
+      createMagicLink(d1.asD1(), { email, purpose: 'settings', nonceHash: 'nh', ipHash }, at)
+    await link('a@example.com', 'ip-a', T0 - MAGIC_LINK_EMAIL_WINDOW_MS)
+    await link('a@example.com', 'ip-a', T0 - MAGIC_LINK_EMAIL_WINDOW_MS + 1000)
+    await link('a@example.com', 'ip-b', T0 - 1000)
+    await link('b@example.com', 'ip-a', T0)
+    expect(MAGIC_LINK_EMAIL_WINDOW_MS).toBe(60 * 60 * 1000)
+    expect(await linksForEmail(d1.asD1(), 'a@example.com', T0)).toEqual({ count: 2, oldest: T0 - MAGIC_LINK_EMAIL_WINDOW_MS + 1000 })
+    expect(await linksForEmail(d1.asD1(), 'c@example.com', T0)).toEqual({ count: 0, oldest: null })
   })
 
   it('uses the current time by default', async () => {
     const d1 = new SqliteD1()
-    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh' })
-    expect(await recentLinkCount(d1.asD1(), 'a@example.com')).toBe(1)
+    const token = await createMagicLink(d1.asD1(), { email: 'a@example.com', purpose: 'settings', nonceHash: 'nh', ipHash: 'ip-a' })
+    expect((await linksForEmail(d1.asD1(), 'a@example.com')).count).toBe(1)
+    expect((await linksForEmailAndIp(d1.asD1(), 'a@example.com', 'ip-a')).count).toBe(1)
     expect(await consumeMagicLink(d1.asD1(), await sha256Hex(token))).toBe(true)
   })
 })
