@@ -104,7 +104,15 @@ describe('MCP adapter', () => {
 describe('toCallToolResult', () => {
   it('wraps a plain answer', () => {
     expect(toCallToolResult({ ok: true, env: 'prod', result: { a: 1 } })).toEqual({
-      content: [{ type: 'text', text: '{"env":"prod","a":1}' }],
+      content: [{ type: 'text', text: '{"a":1,"env":"prod"}' }],
     })
+  })
+
+  it('keeps the resolved env when the answer has its own env field', () => {
+    const plain = toCallToolResult({ ok: true, env: 'prod', result: { env: 'sandbox', a: 1 } })
+    expect(JSON.parse((plain.content[0] as { text: string }).text)).toEqual({ env: 'prod', a: 1 })
+    const file = { name: 'a.pdf', mimeType: 'application/pdf', base64: 'AA==', sizeBytes: 1 }
+    const withFile = toCallToolResult({ ok: true, env: 'prod', result: { env: 'sandbox', file } })
+    expect(JSON.parse((withFile.content[0] as { text: string }).text).env).toBe('prod')
   })
 })
