@@ -107,6 +107,63 @@ describe('createD1OrderCounter', () => {
     expect(d1.rows('order_count_cache')[0]).toMatchObject({ status: 'failed', day: '2026-12-17', count: 30 })
   })
 
+  it('does not let a delayed claim from yesterday take the day back', async () => {
+    const { d1, counter, now } = setup()
+    const urls = steveGet('/order', () => total(30))
+    await counter(tenant, 'sandbox', steve())
+    now.at = T0 - DAY_MS
+    expect(await counter(tenant, 'sandbox', steve())).toMatchObject({ count: 30, source: 'steve' })
+    expect(urls).toHaveLength(1)
+    expect(d1.rows('order_count_cache')[0].day).toBe('2026-12-16')
+  })
+
+  it('does not let a refresh that lost its claim overwrite a newer count', async () => {
+    const { d1, counter, now } = setup()
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let calls = 0
+    steveGet('/order', async () => {
+      calls += 1
+      if (calls === 1) {
+        await gate
+        return total(10)
+      }
+      return total(20)
+    })
+    // A claims yesterday and waits on Steve; B claims today and finishes first.
+    now.at = T0 - DAY_MS
+    const slow = counter(tenant, 'sandbox', steve())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    now.at = T0
+    expect((await counter(tenant, 'sandbox', steve())).count).toBe(20)
+    release()
+    await slow
+    expect(d1.rows('order_count_cache')[0]).toMatchObject({ day: '2026-12-16', status: 'ok', count: 20, counted_at: T0 })
+  })
+
+  it('does not let a failed refresh that lost its claim mark the newer one failed', async () => {
+    const { d1, counter, now } = setup()
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let calls = 0
+    steveGet('/order', async () => {
+      calls += 1
+      if (calls === 1) {
+        await gate
+        return json({}, 400)
+      }
+      return total(20)
+    })
+    now.at = T0 - DAY_MS
+    const slow = counter(tenant, 'sandbox', steve())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    now.at = T0
+    await counter(tenant, 'sandbox', steve())
+    release()
+    await slow
+    expect(d1.rows('order_count_cache')[0]).toMatchObject({ status: 'ok', count: 20 })
+  })
+
   it('reports an unknown count when the very first refresh fails', async () => {
     const { counter } = setup()
     steveGet('/order', () => json({}, 400))

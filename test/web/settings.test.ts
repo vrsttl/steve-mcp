@@ -257,6 +257,28 @@ describe('delete account', () => {
     expect(h.d1.rows('users')).toHaveLength(1)
   })
 
+  it('keeps the account when disconnecting apps fails, so the delete can be retried', async () => {
+    const h = createHarness()
+    const { browser, csrf } = await signIn(h)
+    await connectApp(h, 'ops@example.com')
+    const oauth = getOAuthApi(providerOptions(BASE), h.env)
+    let fail = true
+    ;(h.env as unknown as { OAUTH_PROVIDER: unknown }).OAUTH_PROVIDER = {
+      ...oauth,
+      revokeGrant: async (grantId: string, userId: string) => {
+        if (fail) throw new Error('KV unavailable')
+        return oauth.revokeGrant(grantId, userId)
+      },
+    }
+    await expect(browser.fetch('/settings/delete', { form: { confirm: 'DELETE', csrf } })).rejects.toThrow('KV unavailable')
+    expect(h.d1.rows('users')).toHaveLength(1)
+    expect(browser.cookies.has(SESSION_COOKIE)).toBe(true)
+    fail = false
+    const retry = await browser.fetch('/settings/delete', { form: { confirm: 'DELETE', csrf } })
+    expect(retry.status).toBe(200)
+    expect(h.d1.rows('users')).toEqual([])
+  })
+
   it('removes credentials, tokens, keys and grants, and disconnects every app', async () => {
     const h = createHarness()
     const { browser, csrf, tenantId } = await signIn(h)

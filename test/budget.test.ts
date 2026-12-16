@@ -82,14 +82,25 @@ describe('createD1BudgetTracker', () => {
     expect((await tracker.usage('t2', 'prod', T0)).total).toBe(7)
   })
 
-  it('counts the last 14 days including today and prunes older days on record', async () => {
+  it('keeps a day until every request in it is older than 14 days, then prunes it on record', async () => {
     const { d1, tracker } = setup()
     await tracker.record('t1', 'prod', { 'GET /order': 9 }, T0)
     await tracker.record('t1', 'prod', { 'GET /order': 1 }, T0 + 13 * DAY_MS)
     expect((await tracker.usage('t1', 'prod', T0 + 13 * DAY_MS)).total).toBe(10)
-    expect((await tracker.usage('t1', 'prod', T0 + 14 * DAY_MS)).total).toBe(1)
+    // A day's bucket can hold a request from its last minute: never drop it early (no undercount).
+    expect((await tracker.usage('t1', 'prod', T0 + 14 * DAY_MS)).total).toBe(10)
+    expect((await tracker.usage('t1', 'prod', T0 + 15 * DAY_MS)).total).toBe(1)
     await tracker.record('t1', 'prod', { 'GET /order': 1 }, T0 + 14 * DAY_MS)
-    expect(d1.rows('budget_counts').map((r) => r.day)).toEqual(['2026-12-14', '2026-12-15'])
+    expect(d1.rows('budget_counts')).toHaveLength(3)
+    await tracker.record('t1', 'prod', { 'GET /order': 1 }, T0 + 15 * DAY_MS)
+    expect(d1.rows('budget_counts').map((r) => r.day)).toEqual(['2026-12-14', '2026-12-15', '2026-12-16'])
+  })
+
+  it('still counts a request from 23:59 fourteen days ago at 00:01 today', async () => {
+    const { tracker } = setup()
+    const lateEvening = Date.UTC(2026, 11, 1, 23, 59)
+    await tracker.record('t1', 'prod', { 'GET /order': 1 }, lateEvening)
+    expect((await tracker.usage('t1', 'prod', Date.UTC(2026, 11, 15, 0, 1))).total).toBe(1)
   })
 
   it('writes nothing for empty or zero counts and reports an empty window', async () => {

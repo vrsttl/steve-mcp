@@ -66,6 +66,40 @@ describe('sign-in link request', () => {
   })
 })
 
+describe('sign-in link request from an app', () => {
+  async function approveWithEmail(h: Harness, browser: Browser): Promise<Response> {
+    const clientId = await registerClient(h)
+    const { challenge } = await pkce()
+    const path = authorizePath(clientId, challenge)
+    const handle = handleFrom(await (await browser.fetch(path)).text())
+    return browser.fetch(path, { form: { handle, decision: 'approve', email: 'ops@example.com' } })
+  }
+
+  it('tells the user to start again from the app when the email cannot be sent', async () => {
+    const h = createHarness()
+    mailbox(500)
+    const res = await approveWithEmail(h, h.browser())
+    expect(res.status).toBe(502)
+    expect(await res.text()).toContain('Start connecting again from your app.')
+  })
+
+  it('tells the user to start again from the app when rate-limited', async () => {
+    const h = createHarness()
+    const browser = h.browser()
+    for (let i = 0; i < 3; i++) await requestLink(h, browser)
+    const res = await approveWithEmail(h, browser)
+    expect(res.status).toBe(429)
+    expect(await res.text()).toContain('Start connecting again from your app.')
+  })
+
+  it('keeps the settings wording without the app hint', async () => {
+    const h = createHarness()
+    mailbox(500)
+    const res = await h.browser().fetch('/login', { form: { email: 'ops@example.com' } })
+    expect(await res.text()).not.toContain('from your app')
+  })
+})
+
 describe('GET /auth/magic', () => {
   it('shows only a Sign in button and uses nothing up (mail scanners)', async () => {
     const h = createHarness()

@@ -5,6 +5,7 @@ import {
   deleteTenantData,
   findUserByEmail,
   getUser,
+  listTenantUsers,
   loadTenant,
   normalizeEmail,
   saveCredentials,
@@ -109,6 +110,17 @@ describe('credentials', () => {
     expect((await loadTenant(d1.asD1(), keyring, user.tenantId))?.credentials.prod).toEqual(rotated)
   })
 
+  it("forgets that environment's cached order count, which may belong to another shop", async () => {
+    const d1 = new SqliteD1()
+    const keyring = await testKeyring()
+    const user = await signInUser(d1.asD1(), 'ops@example.com')
+    for (const env of ['prod', 'sandbox']) {
+      d1.db.prepare("INSERT INTO order_count_cache VALUES (?, ?, '2026-12-16', 'ok', 0, 7, 0)").run(user.tenantId, env)
+    }
+    await saveCredentials(d1.asD1(), keyring, user.tenantId, 'prod', prodCredentials)
+    expect(d1.rows('order_count_cache')).toEqual([expect.objectContaining({ env: 'sandbox' })])
+  })
+
   it('treats credentials that no longer decrypt as missing', async () => {
     const d1 = new SqliteD1()
     const user = await signInUser(d1.asD1(), 'ops@example.com')
@@ -141,6 +153,16 @@ describe('setOrdersOverride', () => {
     expect((await loadTenant(d1.asD1(), keyring, user.tenantId))?.settings).toEqual({ ordersOverride: 120 })
     await setOrdersOverride(d1.asD1(), user.tenantId, null)
     expect((await loadTenant(d1.asD1(), keyring, user.tenantId))?.settings).toEqual({})
+  })
+})
+
+describe('listTenantUsers', () => {
+  it("lists only that tenant's users", async () => {
+    const d1 = new SqliteD1()
+    const a = await signInUser(d1.asD1(), 'a@example.com')
+    await signInUser(d1.asD1(), 'b@example.com')
+    expect(await listTenantUsers(d1.asD1(), a.tenantId)).toEqual([a])
+    expect(await listTenantUsers(d1.asD1(), 'ten_none')).toEqual([])
   })
 })
 
