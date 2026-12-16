@@ -89,6 +89,9 @@ export async function peekOrderCount(db: D1Database, tenant: Tenant, env: SteveE
   return fromOverride(tenant) ?? fromCache(await readCache(db, tenant.tenantId, env), utcDay(now))
 }
 
+/** Only the request that still holds the claim may finish it; a newer claim wins. */
+const OWNS_CLAIM = 'tenant_id = ?1 AND env = ?2 AND day = ?3 AND attempted_at = ?4'
+
 export function createD1OrderCounter(db: D1Database, now: () => number = Date.now): OrderCounter {
   return async (tenant, env, steve) => {
     const override = fromOverride(tenant)
@@ -96,11 +99,12 @@ export function createD1OrderCounter(db: D1Database, now: () => number = Date.no
     const at = now()
     const today = utcDay(at)
     // Claim today's refresh; RETURNING yields a row only for the request that claims it.
+    // Days only move forward, so a delayed claim from yesterday cannot take the row back.
     const claimed = await db
       .prepare(
         `INSERT INTO order_count_cache (tenant_id, env, day, status, attempted_at) VALUES (?1, ?2, ?3, 'pending', ?4)
          ON CONFLICT (tenant_id, env) DO UPDATE SET day = excluded.day, status = 'pending', attempted_at = excluded.attempted_at
-         WHERE order_count_cache.day <> excluded.day
+         WHERE order_count_cache.day < excluded.day
          RETURNING count, counted_at`,
       )
       .bind(tenant.tenantId, env, today, at)
@@ -111,17 +115,17 @@ export function createD1OrderCounter(db: D1Database, now: () => number = Date.no
       count = await countRecentOrders(steve, at)
     } catch {
       await db
-        .prepare("UPDATE order_count_cache SET status = 'failed' WHERE tenant_id = ?1 AND env = ?2")
-        .bind(tenant.tenantId, env)
+        .prepare(`UPDATE order_count_cache SET status = 'failed' WHERE ${OWNS_CLAIM}`)
+        .bind(tenant.tenantId, env, today, at)
         .run()
       // Any earlier count is from a previous day, so fromCache marks it stale.
       return fromCache(claimed, today)
     }
     await db
       .prepare(
-        "UPDATE order_count_cache SET status = 'ok', count = ?3, counted_at = ?4 WHERE tenant_id = ?1 AND env = ?2",
+        `UPDATE order_count_cache SET status = 'ok', count = ?5, counted_at = ?4 WHERE ${OWNS_CLAIM}`,
       )
-      .bind(tenant.tenantId, env, count, at)
+      .bind(tenant.tenantId, env, today, at, count)
       .run()
     return { count, source: 'steve', countedAt: new Date(at).toISOString() }
   }

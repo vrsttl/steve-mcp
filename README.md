@@ -35,7 +35,7 @@ Read tools only. Multi-tenant: each account signs in by email, stores its own St
 
 ## Budget
 
-niceshops allows about 10 000 + 100 x orders requests per 14 days. Request counts are kept in D1 per tenant, environment, endpoint and day, over a rolling 14 days. The order count comes from Steve at most once a day per tenant and environment (one `GET /order` with `totalCount`, cached in D1). It can be set by hand in the settings.
+niceshops allows about 10 000 + 100 x orders requests per 14 days. Request counts are kept in D1 per tenant, environment, endpoint and UTC day. The window is the last 14 days rounded out to whole days, so it can count up to a day extra but never misses a request. The order count comes from Steve at most once a day per tenant and environment (one `GET /order` with `totalCount`, cached in D1). It can be set by hand in the settings.
 
 ## Tools
 

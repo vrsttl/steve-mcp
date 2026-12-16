@@ -119,13 +119,16 @@ export async function saveCredentials(
     { clientId: credentials.clientId, clientSecret: credentials.clientSecret, shopCode: credentials.shopCode },
     credentialAad(tenantId, env),
   )
-  await db
-    .prepare(
-      `INSERT INTO tenant_credentials (tenant_id, env, ciphertext, updated_at) VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT (tenant_id, env) DO UPDATE SET ciphertext = excluded.ciphertext, updated_at = excluded.updated_at`,
-    )
-    .bind(tenantId, env, ciphertext, now)
-    .run()
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO tenant_credentials (tenant_id, env, ciphertext, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (tenant_id, env) DO UPDATE SET ciphertext = excluded.ciphertext, updated_at = excluded.updated_at`,
+      )
+      .bind(tenantId, env, ciphertext, now),
+    // The cached order count may belong to the previous shop.
+    db.prepare('DELETE FROM order_count_cache WHERE tenant_id = ?1 AND env = ?2').bind(tenantId, env),
+  ])
 }
 
 /** Set (a whole number) or clear (null) the manual 14-day order count. */
@@ -133,16 +136,22 @@ export async function setOrdersOverride(db: D1Database, tenantId: string, value:
   await db.prepare('UPDATE tenants SET orders_override = ?2 WHERE id = ?1').bind(tenantId, value).run()
 }
 
-/**
- * Delete a tenant and everything stored for it in D1, in one transaction.
- * Returns its users, so the caller can revoke their OAuth grants and tokens.
- */
-export async function deleteTenantData(db: D1Database, tenantId: string): Promise<User[]> {
+/** Every user of a tenant. */
+export async function listTenantUsers(db: D1Database, tenantId: string): Promise<User[]> {
   const { results } = await db
     .prepare('SELECT id, email, tenant_id FROM users WHERE tenant_id = ?1')
     .bind(tenantId)
     .all<UserRow>()
-  const users = results.map((row) => toUser(row) as User)
+  return results.map((row) => toUser(row) as User)
+}
+
+/**
+ * Delete a tenant and everything stored for it in D1, in one transaction.
+ * Revoke OAuth grants first (see the settings page): once the users are gone
+ * they cannot sign in to retry. Returns the users that were deleted.
+ */
+export async function deleteTenantData(db: D1Database, tenantId: string): Promise<User[]> {
+  const users = await listTenantUsers(db, tenantId)
   const byTenant = (table: string) => db.prepare(`DELETE FROM ${table} WHERE tenant_id = ?1`).bind(tenantId)
   await db.batch([
     ...users.map((u) => db.prepare('DELETE FROM magic_link_tokens WHERE email = ?1').bind(u.email)),

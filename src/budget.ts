@@ -3,7 +3,8 @@
  * per 14 days per account.
  *
  * The D1 tracker is what the Worker uses: counts per tenant, environment,
- * endpoint and UTC day, summed over the last 14 days, shared by every isolate.
+ * endpoint and UTC day, summed over the last 14 days (rounded out to whole
+ * days, so never under), shared by every isolate.
  * The memory tracker is the fallback when no database is wired (tests, tools
  * run outside the Worker).
  */
@@ -80,9 +81,13 @@ export function createBudgetTracker(): BudgetTracker {
   }
 }
 
-/** First day still inside the window that ends on the day of `ms`. */
+/**
+ * Oldest day bucket still counted at `ms`: the day that holds the moment 14
+ * days ago. Its bucket may also hold slightly older requests, so the sum can
+ * run up to a day high but never drops a request that is still in the window.
+ */
 function windowStartDay(ms: number): string {
-  return utcDay(ms - (BUDGET_WINDOW_DAYS - 1) * DAY_MS)
+  return utcDay(ms - BUDGET_WINDOW_MS)
 }
 
 /** Counts in D1 (`budget_counts`), one row per tenant, env, endpoint and day. */

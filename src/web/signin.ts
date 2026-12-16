@@ -52,10 +52,12 @@ export async function startSignIn(
 ): Promise<Response> {
   const headers = new Headers(options.headers)
   const now = s.now()
+  // From /authorize the consent form is used up: retrying means starting over in the app.
+  const retry = options.authRequest ? ' Start connecting again from your app.' : ''
   if ((await recentLinkCount(s.db, email, now)) >= MAGIC_LINK_MAX_PER_WINDOW) {
     return messagePage(
       'Check your inbox',
-      'We already sent several sign-in links to this address in the last 15 minutes. Use the newest one, check your spam folder, or try again in 15 minutes.',
+      `We already sent several sign-in links to this address in the last 15 minutes. Use the newest one, check your spam folder, or try again in 15 minutes.${retry}`,
       { status: 429, headers },
     )
   }
@@ -73,7 +75,7 @@ export async function startSignIn(
   try {
     await s.mailer.sendSignInLink(email, `${s.publicUrl}${MAGIC_PATH}?token=${token}`, purpose)
   } catch {
-    return messagePage('Email not sent', 'We could not send the sign-in email right now. Try again in a few minutes.', {
+    return messagePage('Email not sent', `We could not send the sign-in email right now. Try again in a few minutes.${retry}`, {
       status: 502,
       headers,
     })

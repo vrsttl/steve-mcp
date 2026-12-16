@@ -108,9 +108,10 @@ beforeAll(async () => {
 }, 90_000)
 
 afterAll(async () => {
+  // beforeAll may have failed part-way: clean up only what exists.
   await worker?.stop()
-  await new Promise((resolve) => brevo?.close(resolve))
-  rmSync(persistTo, { recursive: true, force: true })
+  if (brevo) await new Promise((resolve) => brevo.close(resolve))
+  if (persistTo) rmSync(persistTo, { recursive: true, force: true })
 })
 
 /** name=value pairs from Set-Cookie into a jar. */

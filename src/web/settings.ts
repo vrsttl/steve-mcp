@@ -14,7 +14,7 @@ import { peekOrderCount, type OrdersEstimate } from '../order-count.js'
 import type { Services } from '../services.js'
 import { checkSteveCredentials } from '../steve-check.js'
 import { apiKeyName, createApiKey, listApiKeys, revokeApiKey } from '../store/api-keys.js'
-import { deleteTenantData, loadTenant, normalizeEmail, saveCredentials, setOrdersOverride, type User } from '../store/tenants.js'
+import { deleteTenantData, listTenantUsers, loadTenant, normalizeEmail, saveCredentials, setOrdersOverride, type User } from '../store/tenants.js'
 import type { SteveCredentials, Tenant } from '../tenant.js'
 import { escapeHtml, messagePage, page } from './html.js'
 import { SESSION_COOKIE, checkCsrf, clearCookie, csrfToken, type Session } from './session.js'
@@ -234,9 +234,10 @@ async function deleteAction(s: Services, user: User, session: Session, form: For
   if (form.get('confirm') !== DELETE_CONFIRMATION) {
     return dashboard(s, user, session, { kind: 'error', html: `Type ${DELETE_CONFIRMATION} to confirm.` }, 400)
   }
-  const users = await deleteTenantData(s.db, user.tenantId)
-  for (const member of users) await revokeAllGrants(s, member.id)
+  // Outside systems first: if one fails, the account still exists and the user can retry.
+  for (const member of await listTenantUsers(s.db, user.tenantId)) await revokeAllGrants(s, member.id)
   await deleteTenantTokens(s.env.TOKEN_CACHE, user.tenantId)
+  await deleteTenantData(s.db, user.tenantId)
   return messagePage('Account deleted', 'Your account and everything stored for it are gone, and every connected app is disconnected.', {
     headers: new Headers({ 'Set-Cookie': clearCookie(SESSION_COOKIE) }),
   })

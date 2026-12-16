@@ -263,13 +263,13 @@ describe('delete account', () => {
     await connectApp(h, 'ops@example.com')
     const oauth = getOAuthApi(providerOptions(BASE), h.env)
     let fail = true
-    ;(h.env as unknown as { OAUTH_PROVIDER: unknown }).OAUTH_PROVIDER = {
-      ...oauth,
-      revokeGrant: async (grantId: string, userId: string) => {
-        if (fail) throw new Error('KV unavailable')
-        return oauth.revokeGrant(grantId, userId)
-      },
+    // The helpers' methods live on their prototype, so wrap rather than spread.
+    const flaky = Object.create(oauth) as typeof oauth
+    flaky.revokeGrant = async (grantId, userId) => {
+      if (fail) throw new Error('KV unavailable')
+      return oauth.revokeGrant(grantId, userId)
     }
+    ;(h.env as unknown as { OAUTH_PROVIDER: unknown }).OAUTH_PROVIDER = flaky
     await expect(browser.fetch('/settings/delete', { form: { confirm: 'DELETE', csrf } })).rejects.toThrow('KV unavailable')
     expect(h.d1.rows('users')).toHaveLength(1)
     expect(browser.cookies.has(SESSION_COOKIE)).toBe(true)
