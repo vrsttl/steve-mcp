@@ -9,7 +9,7 @@
     "url": "git+https://github.com/vrsttl/steve-mcp.git"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "packageManager": "pnpm@10.29.2",
   "scripts": {

@@ -58,6 +58,11 @@ export async function createMagicLink(db: D1Database, link: NewMagicLink, now: n
   return token
 }
 
+/** Remove a link whose email was never sent, so it neither works nor counts toward the limit. */
+export async function deleteMagicLink(db: D1Database, token: string): Promise<void> {
+  await db.prepare('DELETE FROM magic_link_tokens WHERE token_hash = ?1').bind(await sha256Hex(token)).run()
+}
+
 /** Links requested for this email in the last MAGIC_LINK_TTL_MS. */
 export async function recentLinkCount(db: D1Database, email: string, now: number = Date.now()): Promise<number> {
   const row = await db

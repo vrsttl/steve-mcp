@@ -80,7 +80,11 @@ export async function resolveApiKey(db: D1Database, presented: string, now: numb
     .first<{ id: string; tenant_id: string; user_id: string; last_used_at: number | null }>()
   if (!row) return undefined
   if (row.last_used_at === null || row.last_used_at < now - TOUCH_INTERVAL_MS) {
-    await db.prepare('UPDATE api_keys SET last_used_at = ?2 WHERE id = ?1').bind(row.id, now).run()
+    try {
+      await db.prepare('UPDATE api_keys SET last_used_at = ?2 WHERE id = ?1').bind(row.id, now).run()
+    } catch {
+      // Display-only field: a failed refresh must not reject a valid key; the next request retries.
+    }
   }
   return { tenantId: row.tenant_id, userId: row.user_id }
 }

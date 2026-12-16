@@ -121,12 +121,14 @@ export function createD1OrderCounter(db: D1Database, now: () => number = Date.no
       // Any earlier count is from a previous day, so fromCache marks it stale.
       return fromCache(claimed, today)
     }
-    await db
+    const saved = await db
       .prepare(
         `UPDATE order_count_cache SET status = 'ok', count = ?5, counted_at = ?4 WHERE ${OWNS_CLAIM}`,
       )
       .bind(tenant.tenantId, env, today, at, count)
       .run()
+    // A newer claim took over while Steve answered: its row is the current estimate.
+    if (saved.meta.changes !== 1) return fromCache(await readCache(db, tenant.tenantId, env), utcDay(now()))
     return { count, source: 'steve', countedAt: new Date(at).toISOString() }
   }
 }

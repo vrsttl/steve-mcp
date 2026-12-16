@@ -20,6 +20,7 @@ import {
   MAGIC_LINK_MAX_PER_WINDOW,
   consumeMagicLink,
   createMagicLink,
+  deleteMagicLink,
   findMagicLink,
   recentLinkCount,
   type MagicLink,
@@ -75,6 +76,7 @@ export async function startSignIn(
   try {
     await s.mailer.sendSignInLink(email, `${s.publicUrl}${MAGIC_PATH}?token=${token}`, purpose)
   } catch {
+    await deleteMagicLink(s.db, token)
     return messagePage('Email not sent', `We could not send the sign-in email right now. Try again in a few minutes.${retry}`, {
       status: 502,
       headers,

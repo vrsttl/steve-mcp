@@ -8,6 +8,7 @@ import type { SteveEnv } from '@vrsttl/steve-api-client'
 
 import { createBudgetTracker, type BudgetTracker } from '../budget.js'
 import { ToolError, toToolError, type ToolErrorBody } from '../errors.js'
+import { errorKind } from '../logger.js'
 import { overrideOnlyCounter, type OrderCounter } from '../order-count.js'
 import { resolveSteveEnv, type Tenant } from '../tenant.js'
 import { apiBudgetStatus } from './budget-status.js'
@@ -87,8 +88,9 @@ async function safeAudit(audit: AuditSink, event: AuditEvent): Promise<void> {
 async function safeRecord(budget: BudgetTracker, tenantId: string, env: SteveEnv, counts: Record<string, number>) {
   try {
     await budget.record(tenantId, env, counts)
-  } catch {
-    // Deliberately ignored: the next call records again.
+  } catch (err) {
+    // The counts of this call are lost, so usage can be under-reported; say so (error kind only).
+    console.warn(JSON.stringify({ level: 'warn', event: 'budget.record_failed', errorKind: errorKind(err) }))
   }
 }
 
