@@ -170,6 +170,9 @@ describe('tenant isolation', () => {
     expect(tokenRequests).toHaveLength(2)
     const decodedA = tokenRequests[1].includes('Basic ') ? atob(tokenRequests[1].split('Basic ')[1].split(' ')[0]) : tokenRequests[1]
     expect(decodedA).toContain('client-a')
+    expect(stockUrls).toHaveLength(2)
+    expect(stockUrls[1].search).toContain('SHOPA')
+    expect(stockUrls[1].search).not.toContain('SHOPB')
     // Each tenant's cached Steve token lives under its own prefix.
     const keys = [...h.tokenCache.data.keys()]
     expect(keys.filter((k) => k.includes(encodeURIComponent(tenantOf('a@example.com'))))).toHaveLength(1)

@@ -140,7 +140,7 @@ describe('createD1OrderCounter', () => {
     now.at = T0
     expect((await counter(tenant, 'sandbox', steve())).count).toBe(20)
     release()
-    await slow
+    expect(await slow).toEqual({ count: 20, source: 'steve', countedAt: new Date(T0).toISOString() })
     expect(d1.rows('order_count_cache')[0]).toMatchObject({ day: '2026-12-16', status: 'ok', count: 20, counted_at: T0 })
   })
 

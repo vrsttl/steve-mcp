@@ -47,6 +47,20 @@ describe('API keys', () => {
     expect((await listApiKeys(db, owner.tenantId))[0].lastUsedAt).toBe(T0 + 2 * HOUR)
   })
 
+  it('still resolves a valid key when recording its last use fails', async () => {
+    const { d1, db, owner } = await setup()
+    const { key } = await createApiKey(db, owner, 'CI', T0)
+    const failing = {
+      ...db,
+      prepare: (sql: string) => {
+        if (sql.startsWith('UPDATE api_keys')) throw new Error('D1_ERROR: write failed')
+        return db.prepare(sql)
+      },
+    } as D1Database
+    expect(await resolveApiKey(failing, key, T0 + 1000)).toEqual(owner)
+    expect(d1.rows('api_keys')[0].last_used_at).toBeNull()
+  })
+
   it('rejects unknown, malformed and revoked keys', async () => {
     const { db, owner } = await setup()
     const { id, key } = await createApiKey(db, owner, 'CI')

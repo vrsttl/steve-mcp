@@ -231,4 +231,23 @@ describe('api_budget_status', () => {
     expect((await call('api_budget_status', {}, { budget })).ok).toBe(true)
     expect(budget.record).toHaveBeenCalledOnce()
   })
+
+  it('logs a lost budget record with the error kind only', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const budget = {
+      record: vi.fn(async () => {
+        throw new TypeError('D1 down for tenant-sandbox secret-detail')
+      }),
+      usage: async () => ({ total: 0, byEndpoint: {} }),
+    }
+    try {
+      expect((await call('api_budget_status', {}, { budget })).ok).toBe(true)
+      expect(warn).toHaveBeenCalledOnce()
+      const line = String(warn.mock.calls[0][0])
+      expect(JSON.parse(line)).toEqual({ level: 'warn', event: 'budget.record_failed', errorKind: 'TypeError' })
+      expect(line).not.toContain('secret-detail')
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

@@ -64,6 +64,18 @@ describe('sign-in link request', () => {
     expect(res.status).toBe(502)
     expect(browser.cookies.has('__Host-smcp-signin')).toBe(false)
   })
+
+  it('drops the link of an unsent email so it neither works nor counts toward the limit', async () => {
+    const h = createHarness()
+    mailbox(500)
+    const browser = h.browser()
+    for (let i = 0; i < 3; i++) {
+      expect((await browser.fetch('/login', { form: { email: 'ops@example.com' } })).status).toBe(502)
+    }
+    expect(h.d1.rows('magic_link_tokens')).toHaveLength(0)
+    mailbox()
+    expect((await browser.fetch('/login', { form: { email: 'ops@example.com' } })).status).toBe(200)
+  })
 })
 
 describe('sign-in link request from an app', () => {
@@ -191,6 +203,18 @@ describe('POST /auth/magic', () => {
     expect(res.status).toBe(409)
     expect(linkRow(h).used_at).toBeNull()
     expect(other.cookies.has(SESSION_COOKIE)).toBe(false)
+  })
+
+  it('signs in only one of two overlapping redemptions', async () => {
+    const h = createHarness()
+    const browser = h.browser()
+    const token = await requestLink(h, browser)
+    const responses = await Promise.all([
+      browser.fetch('/auth/magic', { form: { token } }),
+      browser.fetch('/auth/magic', { form: { token } }),
+    ])
+    expect(responses.map((r) => r.status).sort()).toEqual([303, 410])
+    expect(h.d1.rows('users')).toHaveLength(1)
   })
 
   it('refuses a link used up between the check and the update', async () => {
