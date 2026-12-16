@@ -40,7 +40,7 @@ It prints `steve-mcp: sandbox (shop ...); default sandbox` on stderr and waits f
 
 1. Get `steve-mcp.mcpb` (CI builds it on every run as the `steve-mcp-mcpb` artifact; build it yourself with `pnpm bundle`).
 2. Double-click it, or drag it into Claude Desktop under Settings > Extensions.
-3. Fill in the sandbox fields, the production fields, or both. Client secrets are entered in masked fields that Claude Desktop stores securely (the MCPB spec says "store securely"; Anthropic describes this as the OS keychain).
+3. Fill in the sandbox fields, the production fields, or both. Client secrets are `sensitive` fields: masked on entry and, per the MCPB spec, "stored securely" by Claude Desktop (expected to be the OS keychain; not confirmed by us).
 
 The extension needs no npm token and no `~/.npmrc`: the server is inside the file.
 
@@ -234,7 +234,7 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 
 | Symptom | Fix |
 |---|---|
-| The app shows the server as failed right after start | Read the server's stderr (Claude Desktop: `~/Library/Logs/Claude/mcp-server-steve.log` on macOS, `%APPDATA%\Claude\logs` on Windows). The first line names the missing or invalid variable. |
+| The app shows the server as failed right after start | Read the server's stderr (Claude Desktop: `~/Library/Logs/Claude/mcp-server-*.log` on macOS, `%APPDATA%\Claude\logs` on Windows). The first line names the missing or invalid variable. |
 | `No Steve credentials are configured` | Set one full set: `STEVE_CLIENT_ID`, `STEVE_CLIENT_SECRET`, `STEVE_SHOP_CODE`. |
 | `Incomplete Steve credentials: also set ...` | Add the named variable; a set needs all three values. |
 | `needs Node.js 22 or newer` | Update Node.js. MCP apps use the `node`/`npx` on their PATH, which may differ from your terminal's. |
