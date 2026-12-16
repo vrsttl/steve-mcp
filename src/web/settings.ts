@@ -49,7 +49,7 @@ function ordersText(estimate: OrdersEstimate): string {
   return `${estimate.count} (counted by Steve on ${(estimate.countedAt as string).slice(0, 10)})`
 }
 
-function signInPage(error?: string, status = 200): Response {
+function signInPage(error?: string, status = 200, headers?: Headers): Response {
   return page(
     'Sign in',
     `<h1>Steve MCP settings</h1>
@@ -61,7 +61,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
 <p><button class="primary" type="submit">Email me a sign-in link</button></p>
 </form>
 <p class="note">Open the link on this computer, in this browser. It works once, for 15 minutes.</p>`,
-    { status },
+    { status, headers },
   )
 }
 
@@ -150,7 +150,9 @@ function deleteSection(csrf: string): string {
 }
 
 async function dashboard(s: Services, user: User, session: Session, notice?: Notice, status = 200): Promise<Response> {
-  const tenant = (await loadTenant(s.db, s.keyring, user.tenantId)) as Tenant
+  const tenant = await loadTenant(s.db, s.keyring, user.tenantId)
+  // The account was deleted by another request after this one read the user.
+  if (!tenant) return signInPage('Your session ended. Sign in again.', 401, new Headers({ 'Set-Cookie': clearCookie(SESSION_COOKIE) }))
   const csrf = await csrfToken(s.keyring, session)
   const body = `<h1>Steve MCP settings</h1>
 <p>Signed in as <strong>${escapeHtml(user.email)}</strong>.
