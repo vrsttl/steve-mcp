@@ -5,17 +5,18 @@ import { handleRest, type RestDeps } from '../../src/adapters/rest.js'
 import { buildOpenApi } from '../../src/adapters/openapi.js'
 import { createBudgetTracker } from '../../src/budget.js'
 import { createClientFactory } from '../../src/steve-client.js'
-import { createDevTenantResolver } from '../../src/tenant.js'
+import { bearerToken } from '../../src/tenant.js'
 import { TOOLS } from '../../src/tools/registry.js'
-import { devEnvFull } from '../fixtures/tenant.fixture.js'
+import { bothEnvTenant } from '../fixtures/tenant.fixture.js'
 import { json, steveGet, useMsw } from '../helpers/steve.js'
 
 useMsw()
 
-const AUTH = { Authorization: `Bearer ${devEnvFull.DEV_API_TOKEN}` }
+const API_KEY = 'smcp_test-key'
+const AUTH = { Authorization: `Bearer ${API_KEY}` }
 
 const deps: RestDeps = {
-  resolveTenant: createDevTenantResolver(devEnvFull),
+  resolveTenant: async (request) => (bearerToken(request) === API_KEY ? bothEnvTenant : undefined),
   createClient: createClientFactory({ maxAttempts: 1 }),
   budget: createBudgetTracker(),
 }

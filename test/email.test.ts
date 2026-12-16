@@ -18,7 +18,7 @@ describe('signInEmail', () => {
     expect(mail.text).toContain('same computer and in the same browser')
     expect(mail.html).toContain('href="https://steve-mcp.pizzamania.store/auth/magic?token=abc&#38;x=&#60;y&#62;"')
     expect(signInEmail(LINK, 'settings').text).toContain('open your Steve MCP settings')
-    expect(mail.text + mail.html).not.toMatch(/—/)
+    expect(mail.text + mail.html).not.toMatch(/\u2014/)
   })
 })
 
