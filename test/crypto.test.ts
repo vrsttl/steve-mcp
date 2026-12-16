@@ -68,4 +68,15 @@ describe('createKeyring', () => {
     expect(await other.verify('user-1', signature)).toBe(false)
     expect(await keyring.verify('user-1', '!!not base64!!')).toBe(false)
   })
+
+  it('hashes IPs with a keyed HMAC: stable, hex, not a plain hash and different under another master key', async () => {
+    const keyring = await createKeyring(MASTER_KEY)
+    const other = await createKeyring(OTHER_MASTER_KEY)
+    const hash = await keyring.hashIp('198.51.100.7')
+    expect(hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(await keyring.hashIp('198.51.100.7')).toBe(hash)
+    expect(await keyring.hashIp('198.51.100.8')).not.toBe(hash)
+    expect(hash).not.toBe(await sha256Hex('198.51.100.7'))
+    expect(await other.hashIp('198.51.100.7')).not.toBe(hash)
+  })
 })

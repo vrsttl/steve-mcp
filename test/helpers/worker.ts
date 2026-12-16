@@ -15,11 +15,14 @@ import worker from '../../src/index.js'
 import { SqliteD1 } from './d1.js'
 import { MASTER_KEY } from './keys.js'
 import { MemoryKv } from './kv.js'
+import { FakeRateLimiter } from './rate-limit.js'
 import { server } from './steve.js'
 
 export const BASE = 'https://steve-mcp.pizzamania.store'
 export const RESOURCE = `${BASE}/mcp`
 export const REDIRECT_URI = 'http://localhost:33418/callback'
+/** The client IP a Browser sends in CF-Connecting-IP unless told otherwise. */
+export const BROWSER_IP = '198.51.100.7'
 
 export interface Mail {
   to: string
@@ -36,8 +39,11 @@ export interface Harness {
   tokenCache: MemoryKv
   oauthKv: MemoryKv
   mails: Mail[]
+  /** Stand-ins for the Rate Limiting bindings (limits as in wrangler.jsonc). */
+  limiters: { signin: FakeRateLimiter }
   fetch(request: Request): Promise<Response>
-  browser(): Browser
+  /** A browser behind `ip` (sent as CF-Connecting-IP); null sends no such header. */
+  browser(ip?: string | null): Browser
 }
 
 /** Capture Brevo emails (registers an MSW handler for this test). */
@@ -65,6 +71,7 @@ export function createHarness(overrides: Partial<Record<string, unknown>> = {}):
   const d1 = new SqliteD1()
   const tokenCache = new MemoryKv()
   const oauthKv = new MemoryKv()
+  const limiters = { signin: new FakeRateLimiter(10) }
   const env = {
     DB: d1.asD1(),
     TOKEN_CACHE: tokenCache,
@@ -72,6 +79,7 @@ export function createHarness(overrides: Partial<Record<string, unknown>> = {}):
     MASTER_KEY,
     BREVO_API_KEY: 'xkeysib-test',
     PUBLIC_URL: BASE,
+    SIGNIN_IP_LIMITER: limiters.signin,
     ...overrides,
   } as unknown as Env
   const mails = mailbox()
@@ -81,6 +89,7 @@ export function createHarness(overrides: Partial<Record<string, unknown>> = {}):
     tokenCache,
     oauthKv,
     mails,
+    limiters,
     fetch: (request) => {
       // The Workers runtime always sets Host; Node's Request does not. (Copy as
       // entries: the global Headers in this test environment drops Cookie.)
@@ -89,7 +98,7 @@ export function createHarness(overrides: Partial<Record<string, unknown>> = {}):
       const withHost = new Request(request, { headers: entries }) as Parameters<typeof worker.fetch>[0]
       return worker.fetch(withHost, env, { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} } as unknown as ExecutionContext)
     },
-    browser: () => new Browser(harness),
+    browser: (ip = BROWSER_IP) => new Browser(harness, ip),
   }
   return harness
 }
@@ -98,10 +107,14 @@ export function createHarness(overrides: Partial<Record<string, unknown>> = {}):
 export class Browser {
   readonly cookies = new Map<string, string>()
 
-  constructor(private readonly harness: Harness) {}
+  constructor(
+    private readonly harness: Harness,
+    readonly ip: string | null = BROWSER_IP,
+  ) {}
 
   async fetch(path: string, init: RequestInit & { form?: Record<string, string> } = {}): Promise<Response> {
     const headers = new Headers(init.headers)
+    if (this.ip !== null) headers.set('CF-Connecting-IP', this.ip)
     if (this.cookies.size > 0) {
       headers.set('Cookie', [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '))
     }
