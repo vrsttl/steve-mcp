@@ -161,7 +161,7 @@ describe('api_budget_status', () => {
       percentUsed: 8.3,
       byEndpoint: { 'GET /order': 1_250 },
       scope: 'session',
-      note: expect.stringMatching(/^Counts only the requests this steve-mcp process made since it started \(this session\)\..*STEVE_ORDERS_PER_14D/),
+      note: expect.stringMatching(/^Counts only the requests this steve-mcp process made within the last 14 days \(this session; older requests drop out of the count\)\..*STEVE_ORDERS_PER_14D/),
       countedSince: expect.any(String),
     })
   })

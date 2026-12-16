@@ -5,7 +5,7 @@ import { envField } from './common.js'
 import { defineTool } from './define.js'
 
 const SESSION_NOTE =
-  'Counts only the requests this steve-mcp process made since it started (this session). Restarting the app starts again at zero, and requests made with the same Steve credentials by other apps or earlier sessions are not included.'
+  'Counts only the requests this steve-mcp process made within the last 14 days (this session; older requests drop out of the count). Restarting the app starts again at zero, and requests made with the same Steve credentials by other apps or earlier sessions are not included.'
 
 const ORDER_SOURCE_NOTE = {
   override: 'The order count is the number set in STEVE_ORDERS_PER_14D.',
@@ -17,7 +17,7 @@ export const apiBudgetStatus = defineTool({
   name: 'api_budget_status',
   title: 'Steve request budget',
   description:
-    'Shows how many Steve API requests steve-mcp made in this session (since the app started), against the 14-day limit (about 10 000 plus 100 per order in the same 14 days). Earlier sessions and other apps using the same Steve credentials are not included. Use it before large lookups.',
+    'Shows how many Steve API requests steve-mcp made in this session within the last 14 days, against the 14-day limit (about 10 000 plus 100 per order in the same 14 days). Earlier sessions and other apps using the same Steve credentials are not included. Use it before large lookups.',
   inputSchema: z.object({ env: envField }),
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async handler(ctx) {
