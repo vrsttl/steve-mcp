@@ -73,8 +73,11 @@ function readEnvName(vars: EnvVars): SteveEnv | undefined {
 function readOrders(vars: EnvVars): number | undefined {
   const value = read(vars, 'STEVE_ORDERS_PER_14D')
   if (value === undefined) return undefined
-  if (!/^\d+$/.test(value)) throw new ConfigError('STEVE_ORDERS_PER_14D must be a whole number of orders, 0 or more.')
-  return Number(value)
+  const count = Number(value)
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(count)) {
+    throw new ConfigError('STEVE_ORDERS_PER_14D must be a whole number of orders, 0 or more.')
+  }
+  return count
 }
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
