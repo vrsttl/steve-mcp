@@ -18,9 +18,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "^0.27.7",
     "msw": "3.0.11",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
