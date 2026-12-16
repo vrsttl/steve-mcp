@@ -1,8 +1,10 @@
 /**
  * User-facing errors. Every failure a tool can hit becomes a ToolError with a
  * stable `code` (for programs) and a plain-language `message` (for the
- * operator reading the answer). Steve response bodies, upstream messages and
- * tokens never reach the message or the details.
+ * operator reading the answer). Tokens and upstream messages never reach the
+ * message or the details; of a Steve response body only `errors[].code` and
+ * `errors[].message` do (see steveErrorsOf), so the operator can see what
+ * Steve objected to.
  */
 
 import { SteveAuthError, SteveError, SteveTransientError, SteveValidationError } from '@vrsttl/steve-api-client'
@@ -87,6 +89,58 @@ function fromTransient(err: SteveTransientError): ToolError {
   return new ToolError('steve_unavailable', 'Steve is not responding right now. Try again in a few minutes.')
 }
 
+const MAX_STEVE_ERRORS = 5
+const MAX_STEVE_TEXT = 200
+
+interface SteveErrorSummary {
+  code?: string
+  message?: string
+}
+
+function shortText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text === '' ? undefined : text.slice(0, MAX_STEVE_TEXT)
+}
+
+/**
+ * Steve's `errors[].code` and `errors[].message` only. The rest of the body
+ * (references, echoed input, trace ids) never leaves this function.
+ */
+function steveErrorsOf(body: unknown): SteveErrorSummary[] {
+  const list = typeof body === 'object' && body !== null ? (body as { errors?: unknown }).errors : undefined
+  if (!Array.isArray(list)) return []
+  const out: SteveErrorSummary[] = []
+  for (const entry of list) {
+    if (out.length === MAX_STEVE_ERRORS) break
+    const { code, message } = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>
+    const summary: SteveErrorSummary = {}
+    const codeText = shortText(code)
+    const messageText = shortText(message)
+    if (codeText !== undefined) summary.code = codeText
+    if (messageText !== undefined) summary.message = messageText
+    if (codeText !== undefined || messageText !== undefined) out.push(summary)
+  }
+  return out
+}
+
+function rejected(err: SteveValidationError): ToolError {
+  const status = err.httpStatus === undefined ? '' : ` (HTTP ${err.httpStatus})`
+  const steveErrors = steveErrorsOf(err.steveResponseBody)
+  const details: Record<string, unknown> = {}
+  if (err.httpStatus !== undefined) details.httpStatus = err.httpStatus
+  if (steveErrors.length > 0) details.steveErrors = steveErrors
+  const reason =
+    steveErrors.length === 0
+      ? '. Check the values you entered.'
+      : `: ${steveErrors.map((e) => [e.code, e.message].filter(Boolean).join(': ')).join('; ')}`
+  return new ToolError(
+    'steve_rejected_request',
+    `Steve rejected the request${status}${reason}`,
+    Object.keys(details).length === 0 ? {} : { details },
+  )
+}
+
 function fromValidation(err: SteveValidationError): ToolError {
   switch (err.reason) {
     case 'not_found':
@@ -95,15 +149,8 @@ function fromValidation(err: SteveValidationError): ToolError {
       return new ToolError('steve_unexpected_response', UNEXPECTED_RESPONSE)
     case 'invalid_page_size':
       return new ToolError('invalid_input', 'The number of rows requested is not valid. Use a whole number from 1 to 100.')
-    default: {
-      // Only the status: Steve echoes submitted values (names, streets) in its body.
-      const status = err.httpStatus === undefined ? '' : ` (HTTP ${err.httpStatus})`
-      return new ToolError(
-        'steve_rejected_request',
-        `Steve rejected the request${status}. Check the values you entered.`,
-        err.httpStatus === undefined ? {} : { details: { httpStatus: err.httpStatus } },
-      )
-    }
+    default:
+      return rejected(err)
   }
 }
 
