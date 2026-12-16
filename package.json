@@ -1,7 +1,7 @@
 {
-  "name": "steve-mcp",
+  "name": "@vrsttl/steve-mcp",
   "version": "0.0.0",
-  "description": "Unofficial remote MCP server for the niceshops Steve Fulfillment API, on Cloudflare Workers",
+  "description": "Unofficial local MCP server (stdio) for the niceshops Steve Fulfillment API",
   "license": "UNLICENSED",
   "type": "module",
   "repository": {
@@ -9,28 +9,36 @@
     "url": "git+https://github.com/vrsttl/steve-mcp.git"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22"
   },
   "packageManager": "pnpm@10.29.2",
+  "bin": {
+    "steve-mcp": "dist/steve-mcp.js"
+  },
+  "files": [
+    "dist/steve-mcp.js"
+  ],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "scripts": {
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "prepack": "node scripts/build.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "@vrsttl/steve-api-client": "0.1.0",
     "esbuild": "^0.27.7",
     "msw": "3.0.11",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
-  },
-  "private": true,
-  "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
-    "@vrsttl/steve-api-client": "0.1.0",
+    "vitest": "^5.1.2",
     "zod": "^4.6.7"
   }
 }

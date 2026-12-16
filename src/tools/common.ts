@@ -28,7 +28,7 @@ export const envField = z
   .enum(['sandbox', 'prod'])
   .optional()
   .describe(
-    'Steve environment: "sandbox" (test data) or "prod" (live). Leave empty to use the sandbox when it is set up, otherwise production.',
+    'Steve environment: "sandbox" (test data) or "prod" (live). Leave empty for the default environment (STEVE_ENV).',
   )
 
 export const limitField = z

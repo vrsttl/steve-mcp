@@ -22,8 +22,8 @@ async function connect(env: Record<string, string> = singleSandboxEnv) {
   return client
 }
 
-function payload(result: { content: unknown }): Record<string, unknown> {
-  const [first] = result.content as Array<{ type: string; text: string }>
+function payload(result: unknown): Record<string, unknown> {
+  const [first] = (result as { content: Array<{ type: string; text: string }> }).content
   return JSON.parse(first.text)
 }
 

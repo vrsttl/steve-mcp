@@ -7,16 +7,6 @@ settings:
 importers:
 
   .:
-    dependencies:
-      '@modelcontextprotocol/server':
-        specifier: 2.4.0
-        version: 2.4.0
-      '@vrsttl/steve-api-client':
-        specifier: 0.1.0
-        version: 0.1.0
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
     devDependencies:
       '@anthropic-ai/mcpb':
         specifier: 2.1.2
@@ -24,12 +14,18 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7)
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.8
       '@vitest/coverage-v8':
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
+      '@vrsttl/steve-api-client':
+        specifier: 0.1.0
+        version: 0.1.0
       esbuild:
         specifier: ^0.27.7
         version: 0.27.7
@@ -42,6 +38,9 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(@vitest/coverage-v8@5.1.2)(msw@3.0.11(@types/node@22.20.8)(typescript@5.9.3)(vite@8.4.3(@types/node@22.20.8)(esbuild@0.27.7)(yaml@2.9.1)))(vite@8.4.3(@types/node@22.20.8)(esbuild@0.27.7)(yaml@2.9.1))
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
 packages:
 
