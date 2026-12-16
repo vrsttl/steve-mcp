@@ -31,6 +31,7 @@
   },
   "private": true,
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@vrsttl/steve-api-client": "0.1.0",
