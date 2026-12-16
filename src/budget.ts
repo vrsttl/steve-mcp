@@ -67,3 +67,6 @@ export function createBudgetTracker(): BudgetTracker {
     },
   }
 }
+
+/** Shared by every request this isolate serves (see the note at the top). */
+export const isolateBudget: BudgetTracker = createBudgetTracker()

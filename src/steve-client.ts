@@ -1,0 +1,44 @@
+/**
+ * Builds the Steve client for one tenant and environment. One client per tool
+ * call, so its request counts are exactly that call's (see budget.ts); the
+ * OAuth token is shared through the KV token store when one is given.
+ */
+
+import { createSteveClient, type FetchLike, type SteveLogger } from '@vrsttl/steve-api-client'
+
+import { ToolError } from './errors.js'
+import { createKvTokenStore, type KvLike } from './kv-token-store.js'
+import type { ReadClient } from './tools/define.js'
+import type { ClientFactory } from './tools/registry.js'
+
+export interface ClientFactoryOptions {
+  /** KV namespace for cached Steve tokens; per-isolate memory when absent. */
+  tokenCache?: KvLike
+  logger?: SteveLogger
+  fetch?: FetchLike
+  /** Total attempts per call, including the first (client default 3). */
+  maxAttempts?: number
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+}
+
+export function createClientFactory(options: ClientFactoryOptions = {}): ClientFactory {
+  return (tenant, env) => {
+    const credentials = tenant.credentials[env]
+    if (!credentials) {
+      throw new ToolError('no_credentials', 'This account has no Steve credentials for that environment.')
+    }
+    const client = createSteveClient({
+      env,
+      clientId: credentials.clientId,
+      clientSecret: credentials.clientSecret,
+      shopCode: credentials.shopCode,
+      tokenStore: options.tokenCache ? createKvTokenStore(options.tokenCache, { tenantId: tenant.tenantId, env }) : undefined,
+      logger: options.logger,
+      fetch: options.fetch,
+      maxAttempts: options.maxAttempts,
+      sleep: options.sleep,
+    })
+    // Read tools call GET operations whose shapes are the same in both specs.
+    return client as ReadClient
+  }
+}
