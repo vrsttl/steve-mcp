@@ -44,7 +44,7 @@ interface Entry {
   counts: Record<string, number>
 }
 
-/** Per-isolate counts in memory; starts at zero and does not see other isolates. */
+/** Per-process counts in memory; starts at zero when the process starts. */
 export function createBudgetTracker(): BudgetTracker {
   const entries = new Map<string, Entry[]>()
   const keyOf = (tenantId: string, env: SteveEnv) => `${env}\u0000${tenantId}`

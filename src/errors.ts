@@ -159,7 +159,7 @@ export function toToolError(err: unknown): ToolError {
   if (err instanceof SteveAuthError) {
     return new ToolError(
       'steve_auth_failed',
-      'Steve did not accept the API credentials for this environment. Ask an administrator to check the client id and secret.',
+      'Steve did not accept the API credentials for this environment. Check the client ID and secret you configured for it.',
     )
   }
   if (err instanceof SteveTransientError) return fromTransient(err)

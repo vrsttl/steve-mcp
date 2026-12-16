@@ -1,7 +1,7 @@
 /**
  * The tool registry: every tool, declared once, and the one place that runs
  * them (input validation, environment choice, Steve client, budget counting,
- * audit, error mapping). The MCP and REST adapters only translate.
+ * audit, error mapping). The MCP adapter only translates.
  */
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
@@ -69,7 +69,7 @@ export interface ToolDeps {
   orderCount?: OrderCounter
 }
 
-/** Used when no tracker is given (tests, tools run outside the Worker). */
+/** Used when no tracker is given (tests). */
 const fallbackBudget = createBudgetTracker()
 
 /** On success, `env` names the Steve environment that answered. */

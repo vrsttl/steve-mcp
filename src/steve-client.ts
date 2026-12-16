@@ -25,20 +25,20 @@ export interface ClientFactoryOptions {
  * own default lives per client, and a client is built per tool call. Keys
  * carry env, client id and token URL, so different credentials never mix.
  */
-const isolateTokenStore = createMemoryTokenStore()
+const processTokenStore = createMemoryTokenStore()
 
 export function createClientFactory(options: ClientFactoryOptions = {}): ClientFactory {
   return (tenant, env) => {
     const credentials = tenant.credentials[env]
     if (!credentials) {
-      throw new ToolError('no_credentials', 'This account has no Steve credentials for that environment.')
+      throw new ToolError('no_credentials', 'steve-mcp has no Steve credentials for that environment.')
     }
     const client = createSteveClient({
       env,
       clientId: credentials.clientId,
       clientSecret: credentials.clientSecret,
       shopCode: credentials.shopCode,
-      tokenStore: isolateTokenStore,
+      tokenStore: processTokenStore,
       logger: options.logger,
       fetch: options.fetch,
       maxAttempts: options.maxAttempts,
