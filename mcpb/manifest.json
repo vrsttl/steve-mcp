@@ -3,8 +3,8 @@
   "name": "steve-mcp",
   "display_name": "Steve Fulfillment (unofficial)",
   "version": "0.1.0",
-  "description": "Read-only tools for the niceshops Steve Fulfillment API: orders, deliveries, stock, products, inbound deliveries and reports.",
-  "long_description": "Unofficial, not affiliated with niceshops GmbH or Steve. Runs on this computer with your own Steve API credentials, which are only sent to niceshops. Fill in the sandbox, production or both; the server refuses an environment that has no credentials.",
+  "description": "Tools for the niceshops Steve Fulfillment API: read orders, deliveries, stock, products, inbound deliveries and reports; change minimum stock, product drafts and inbound deliveries after a preview and a confirm.",
+  "long_description": "Unofficial, not affiliated with niceshops GmbH or Steve. Runs on this computer with your own Steve API credentials, which are only sent to niceshops. Fill in the sandbox, production or both; the server refuses an environment that has no credentials. Every change is previewed first, needs an explicit confirm and is logged to ~/.steve-mcp/audit.jsonl on this computer.",
   "author": {
     "name": "vrsttl",
     "url": "https://github.com/vrsttl"
