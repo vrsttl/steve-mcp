@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { CANCEL_CHECKS, CANCEL_CHECK_DELAY_MS } from '../../src/tools/order-writes.js'
 import {
@@ -257,6 +257,7 @@ describe('order_create', () => {
       { ...createInput, orderNumber: 'X'.repeat(55) },
       { ...createInput, items: [createInput.items[0], createInput.items[0]] },
       { ...createInput, invoiceAddress: { street: 'R'.repeat(36), zipCode: '1010', city: 'Wien', countryCode: 'AT' } },
+      { ...createInput, customer: { ...createInput.customer, languageCode: 'en' } },
     ]
     for (const input of bad) {
       expect(errorOf(await h.run('order_create', input)).code, JSON.stringify(input).slice(0, 80)).toBe('invalid_input')
@@ -426,13 +427,18 @@ describe('order_cancel', () => {
         canceledHoldingStock,
         { verified: false, stockReleased: false, message: expect.stringContaining('still shows stock on its lines') },
       ],
-      [{ orderNumber: 'ORD-100', status: 'canceled' }, { verified: true, stockReleased: true }],
+      [{ orderNumber: 'ORD-100', status: 'canceled' }, { verified: false, stockReleased: false }],
+      [{ orderNumber: 'ORD-100', status: 'canceled', orderItems: [] }, { verified: false, stockReleased: false }],
       [
         { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'a', count: 1 }] },
         { verified: false, stockReleased: false },
       ],
       [
         { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'a', canceledCount: 0 }] },
+        { verified: false, stockReleased: false },
+      ],
+      [
+        { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'a', count: 2, canceledCount: 2 }] },
         { verified: true, stockReleased: true },
       ],
       [json({}, 500), { verified: false, message: 'Steve accepted the cancel, but reading the order back failed. Check with order_get.' }],
@@ -721,6 +727,9 @@ describe('order_replace confirm', () => {
       expect(error.message).toBe(
         `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ORD-100: a canceled number is burned.`,
       )
+      expect((error.details?.finishWith as { check?: string }).check).toBe(
+        'order_create refuses a desired shipping date in the past: if 2099-03-01 has passed by then, leave desiredShippingDate out.',
+      )
       expect(created).toHaveLength(0)
       expect(h.sleeps).toHaveLength(CANCEL_CHECKS - 1)
       expect(h.audit.map((e) => [e.step, e.outcome, e.errorCode])).toEqual([
@@ -858,16 +867,53 @@ describe('order_replace confirm', () => {
   })
 
   it('goes on when the canceled read-back lists no deliveries and no delivered counts', async () => {
-    for (const readBack of [
-      { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }] },
-      { orderNumber: 'ORD-100', status: 'canceled' },
-    ]) {
-      const { h, book, preview } = await previewed()
-      cancels()
-      posts(() => json(replacementOrder, 201))
-      book.reads('ORD-100', readBack)
-      expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({ replaced: true, cancelChecks: 1 })
+    const { h, book, preview } = await previewed()
+    cancels()
+    posts(() => json(replacementOrder, 201))
+    book.reads('ORD-100', { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }] })
+    expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({ replaced: true, cancelChecks: 1 })
+  })
+
+  it('does not take a canceled read-back without lines as released', async () => {
+    const { h, book, preview } = await previewed()
+    cancels()
+    const created = posts()
+    book.reads('ORD-100', { orderNumber: 'ORD-100', status: 'canceled' })
+    const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+    expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel_check', cancelChecks: 5 } })
+    expect(error.message).toContain('reads canceled, but its lines still hold stock')
+    expect(created).toHaveLength(0)
+  })
+
+  it('creates nothing when the lines changed after the preview', async () => {
+    const { h, book, preview } = await previewed()
+    const canceled = cancels()
+    const [first, ...rest] = liveOrder.orderItems
+    book.orders.set('ORD-100', { ...liveOrder, orderItems: [{ ...first, canceledCount: (first.canceledCount ?? 0) + 1 }, ...rest] })
+    expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+      code: 'steve_conflict',
+      message: 'The lines of order ORD-100 changed after the preview. Nothing was changed. Run the preview again.',
+    })
+    expect(canceled).toHaveLength(0)
+  })
+
+  it('creates nothing when the copied shipping date has passed by the confirm', async () => {
+    const h = writeHarness({ now: () => 0 })
+    orderBook({ 'ORD-100': liveOrder })
+    catalog()
+    const preview = resultOf(await h.run('order_replace', replaceInput))
+    const canceled = cancels()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2099-03-02T12:00:00Z'))
+    try {
+      expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+        code: 'invalid_input',
+        message: 'The desired shipping date 2099-03-01 has passed since the preview. Nothing was changed. Run the preview again; the copy leaves a past date out.',
+      })
+    } finally {
+      vi.useRealTimers()
     }
+    expect(canceled).toHaveLength(0)
   })
 
   it('runs one replacement of an order at a time in this app', async () => {
