@@ -68,24 +68,41 @@ describe('.github/workflows/release.yml', () => {
     expect(withToken[0].run).toMatch(/pnpm install --frozen-lockfile/)
   })
 
-  it('checks, tests and builds, then guards the version before publishing', () => {
+  it('checks, tests and builds, then guards the version before publishing, each command in its own step', () => {
     const order = [
       /pnpm typecheck/,
       /pnpm test:coverage/,
       /pnpm build/,
       /check-release-version\.mjs "\$TAG"$/m,
       /check-release-version\.mjs "\$TAG" --npm-versions/,
+      /pnpm bundle/,
       /npm publish/,
       /gh release upload/,
-    ].map((pattern) => steps.findIndex((s) => s.run !== undefined && pattern.test(s.run)))
-    expect(order.every((i) => i >= 0), String(order)).toBe(true)
+    ].map((pattern) => {
+      const matching = steps.flatMap((s, i) => (s.run !== undefined && pattern.test(s.run) ? [i] : []))
+      expect(matching, String(pattern)).toHaveLength(1)
+      return matching[0]
+    })
+    expect(new Set(order).size, String(order)).toBe(order.length)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
   })
 
-  it('attaches steve-mcp.mcpb to the release, creating it with generated notes when missing', () => {
-    expect(runs(/pnpm bundle/)).toHaveLength(1)
-    const release = runs(/gh release/)
-    expect(release.map((s) => s.run).join('\n')).toMatch(/gh release create "\$TAG" --verify-tag --generate-notes/)
-    expect(release.map((s) => s.run).join('\n')).toMatch(/gh release upload "\$TAG" steve-mcp\.mcpb --clobber/)
+  it('attaches steve-mcp.mcpb in a separate job, so a failed upload re-runs without publishing again', () => {
+    const [publishName, releaseName] = Object.keys(workflow.jobs)
+    const publishJob = workflow.jobs[publishName] as { steps: Step[] }
+    const releaseJob = workflow.jobs[releaseName] as { needs?: unknown; steps: Step[] }
+    expect(Object.keys(workflow.jobs)).toHaveLength(2)
+    expect(releaseJob.needs).toBe(publishName)
+
+    const upload = publishJob.steps.find((s) => s.uses?.startsWith('actions/upload-artifact@'))
+    const download = releaseJob.steps.find((s) => s.uses?.startsWith('actions/download-artifact@'))
+    expect(upload?.with).toMatchObject({ name: 'steve-mcp-mcpb', path: 'steve-mcp.mcpb', 'if-no-files-found': 'error' })
+    expect(download?.with).toMatchObject({ name: 'steve-mcp-mcpb' })
+
+    expect(publishJob.steps.some((s) => s.run?.includes('gh release'))).toBe(false)
+    expect(releaseJob.steps.some((s) => s.run !== undefined && /\bnpm\b|pnpm/.test(s.run))).toBe(false)
+    const release = releaseJob.steps.map((s) => s.run ?? '').join('\n')
+    expect(release).toMatch(/gh release create "\$TAG" --verify-tag --generate-notes/)
+    expect(release).toMatch(/gh release upload "\$TAG" steve-mcp\.mcpb --clobber/)
   })
 })
