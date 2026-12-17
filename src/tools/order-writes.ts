@@ -100,14 +100,17 @@ function reservationReleased(order: Order): boolean {
   })
 }
 
-/** Product numbers with open units: the lines a canceled read-back must show as released. */
+/**
+ * Product numbers with open units ('' for open lines without one): the lines a
+ * canceled read-back must list. An unmatched open line fails closed.
+ */
 function openProducts(order: Order): string[] {
-  return [...openUnits(order)].filter(([productNumber, units]) => productNumber !== '' && units > 0).map(([productNumber]) => productNumber)
+  return [...openUnits(order)].filter(([, units]) => units > 0).map(([productNumber]) => productNumber)
 }
 
 /** Canceled with its stock released, and every line open at the preview still listed. */
 function releasedSince(order: Order, open: readonly string[]): boolean {
-  const listed = new Set((order.orderItems ?? []).map((item) => item.productNumber))
+  const listed = new Set((order.orderItems ?? []).map((item) => item.productNumber ?? ''))
   return reservationReleased(order) && open.every((productNumber) => listed.has(productNumber))
 }
 
