@@ -132,6 +132,10 @@
     {
       "name": "api_budget_status",
       "description": "Steve request budget"
+    },
+    {
+      "name": "product_set_min_stock",
+      "description": "Set minimum available stock"
     }
   ],
   "compatibility": {

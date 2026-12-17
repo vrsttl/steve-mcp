@@ -55,6 +55,11 @@ export interface NoChange {
   details?: Record<string, unknown>
 }
 
+/** Build a NoChange answer (a helper keeps the payload type of the plan clean). */
+export function noChange(target: string, summary: string[], details?: Record<string, unknown>): NoChange {
+  return details === undefined ? { noChange: true, target, summary } : { noChange: true, target, summary, details }
+}
+
 export interface ConflictAnswer {
   code: ToolErrorCode
   message: string
