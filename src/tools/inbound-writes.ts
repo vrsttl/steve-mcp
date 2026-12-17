@@ -157,6 +157,9 @@ export const inboundDeliveryCreate = defineWriteTool({
     const productNumbers = input.products.map((l) => l.productNumber)
     const active = await ctx.steve.listProductsByProductNumbers(productNumbers)
     const titles = new Map(active.map((p) => [p.productNumber, p.productTitle ?? undefined]))
+    const otherSupplier = active.filter(
+      (p) => typeof p.supplierNumber === 'string' && p.supplierNumber !== supplier.supplierNumber,
+    )
     const missing = productNumbers.filter((n) => !titles.has(n))
     if (missing.length > 0) {
       throw new ToolError(
@@ -178,6 +181,11 @@ export const inboundDeliveryCreate = defineWriteTool({
     })
     if (body.products.length > SUMMARY_LINES) lines.push(`- ... and ${body.products.length - SUMMARY_LINES} more lines`)
     const warnings: string[] = []
+    if (otherSupplier.length > 0) {
+      warnings.push(
+        `Steve lists these products with another supplier, so it may refuse them for ${supplierLabel(supplier)} (PRODUCT_COULD_NOT_BE_ADDED_FOR_SUPPLIER): ${otherSupplier.map((p) => `${p.productNumber} (supplier ${p.supplierNumber})`).join(', ')}.`,
+      )
+    }
     if (input.expectedDeliveryDate < new Date().toISOString().slice(0, 10)) {
       warnings.push('The expected date is in the past.')
     }

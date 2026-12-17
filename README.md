@@ -223,9 +223,9 @@ Each takes an optional `env` (`sandbox` or `prod`); without it the default envir
 | Tool | Preview checks (read-only) | Confirm sends |
 |---|---|---|
 | `product_set_min_stock` | the product exists; shows the current value | `PATCH /product/{productNumber}` with `minAvailableStock` only, then reads the product back and reports before and after |
-| `product_draft_create` | the input against the `newProductDraft` schema; no product and no pending draft with that number yet | `POST /product-draft` |
+| `product_draft_create` | the input against the `newProductDraft` schema; no product and no pending draft with that number yet. `listPriceEUR` is required (0 is accepted): the spec marks it optional, but the sandbox refuses a draft without it | `POST /product-draft` |
 | `product_draft_delete` | the draft exists; warns when it is not pending | `DELETE /product-draft/{productDraftId}` |
-| `inbound_delivery_create` | the reference is new; the supplier (by number or name, as `supplier_list` shows it); every product is activated (a draft cannot be announced) | `POST /inbound-delivery/{inboundDeliveryNumber}` |
+| `inbound_delivery_create` | the reference is new; the supplier (by number or name, as `supplier_list` shows it); every product is activated (a draft cannot be announced); warns when Steve lists a product with another supplier | `POST /inbound-delivery/{inboundDeliveryNumber}` |
 | `inbound_delivery_cancel` | the delivery exists; warns when receiving has started | `POST /inbound-delivery/{inboundDeliveryNumber}/cancel` |
 | `inbound_tracking_url_add` | the delivery exists and does not have the link yet | `POST /inbound-delivery/{inboundDeliveryNumber}/tracking-url` |
 

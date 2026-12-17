@@ -63,7 +63,8 @@ export const productDraftCreate = defineWriteTool({
       })
       .describe('Size of one unit in cm.'),
     supplierPurchasePriceEUR: euros('Purchase price in EUR. Steve requires a value; 0 is accepted.'),
-    listPriceEUR: euros('Gross list price in EUR (optional).').optional(),
+    // The spec marks it optional, but the sandbox answers 400 DATA_INVALID without it (2026-12-17).
+    listPriceEUR: euros('Gross list price in EUR. Steve requires a value; 0 is accepted.'),
     supplierNumber: idField('Supplier number (see supplier_list).'),
     manufacturerNumber: idField('Manufacturer number (see manufacturer_list).'),
     brandNumber: idField('Brand number (see brand_list).'),
