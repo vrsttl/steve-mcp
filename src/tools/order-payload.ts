@@ -331,11 +331,17 @@ export function units(items: readonly ItemInput[]): number {
   return sum(items.map((i) => i.count))
 }
 
-/** What changes between two order inputs, in plain words (one line per change). */
-function priceText(price: ItemInput['price']): string {
+/** A unit price in plain words, "(none)" when there is none. */
+export function priceText(price: ItemInput['price']): string {
   return price === undefined ? '(none)' : `${price.value} ${price.currencyCode} ${price.type} (VAT ${price.vat}%)`
 }
 
+function costsText(costs: OrderInput['deliveryCosts']): string {
+  if (costs === undefined) return '(none)'
+  return costs.map((cost) => `${priceText(cost)}${cost.title === undefined ? '' : ` "${cost.title}"`}`).join(', ')
+}
+
+/** What changes between two order inputs, in plain words (one line per change). */
 export function describeChanges(before: OrderInput, after: OrderInput): string[] {
   const lines: string[] = []
   const a = before.deliveryAddress as Partial<Record<(typeof DELIVERY_KEYS)[number], string>>
@@ -359,6 +365,9 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
   }
   for (const [productNumber, item] of old) {
     if (!next.has(productNumber)) lines.push(`Items: remove ${productNumber} (was ${item.count})`)
+  }
+  if (costsText(before.deliveryCosts) !== costsText(after.deliveryCosts)) {
+    lines.push(`Delivery costs: ${costsText(before.deliveryCosts)} -> ${costsText(after.deliveryCosts)}`)
   }
   if (before.orderNotes !== after.orderNotes) lines.push(`Order notes: ${shown(before.orderNotes)} -> ${shown(after.orderNotes)}`)
   return lines

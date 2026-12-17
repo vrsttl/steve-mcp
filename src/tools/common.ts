@@ -49,8 +49,19 @@ export const cursorField = z
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2}))?$/
 
+/** A YYYY-MM-DD string that names a day that exists (no 2099-02-29, no month 13). */
+function isCalendarDate(value: string): boolean {
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
 export function dateField(description: string) {
-  return z.string().regex(DATE, 'Use the format YYYY-MM-DD.').describe(description)
+  return z
+    .string()
+    .regex(DATE, 'Use the format YYYY-MM-DD.')
+    .refine(isCalendarDate, 'Use a real calendar date, for example 2026-02-28.')
+    .describe(description)
 }
 
 export function dateTimeField(description: string) {

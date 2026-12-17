@@ -4,6 +4,8 @@
  * stderr (never a secret) and exit code 1, before anything talks to Steve.
  */
 
+import { dirname, join } from 'node:path'
+
 import type { McpServer } from '@modelcontextprotocol/server'
 
 import { createFileAuditLog, defaultAuditLogPath } from './audit-log.js'
@@ -11,6 +13,7 @@ import { createBudgetTracker } from './budget.js'
 import { type ConfigError, describeConfig, localTenant, parseConfig, type EnvVars, type LocalConfig } from './config.js'
 import { jsonLogger } from './logger.js'
 import { createSessionOrderCounter } from './order-count.js'
+import { createFileLocks } from './order-lock.js'
 import { createConfirmationStore } from './confirmations.js'
 import { createServer } from './server.js'
 import { createClientFactory } from './steve-client.js'
@@ -29,13 +32,16 @@ export interface MainIo {
 }
 
 export function buildDeps(config: LocalConfig): ToolDeps {
+  const auditLogPath = config.auditLogPath ?? defaultAuditLogPath()
   return {
     tenant: localTenant(config),
     createClient: createClientFactory({ logger: jsonLogger, apiOverride: config.apiOverride }),
     budget: createBudgetTracker(),
     orderCount: createSessionOrderCounter(),
     confirmations: createConfirmationStore(),
-    writeAudit: createFileAuditLog(config.auditLogPath ?? defaultAuditLogPath()),
+    writeAudit: createFileAuditLog(auditLogPath),
+    // Next to the audit log, so every steve-mcp sharing that log shares the locks.
+    locks: createFileLocks(join(dirname(auditLogPath), 'locks')),
   }
 }
 

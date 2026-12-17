@@ -25,6 +25,7 @@ import {
   orderBodyObject,
   orderBodyShape,
   orderNotesField,
+  priceText,
   units,
   type AddressInput,
   type ItemInput,
@@ -147,11 +148,73 @@ function hasShipped(order: Order): boolean {
   return (order.delivery ?? []).length > 0 || (order.orderItems ?? []).some((item) => (item.deliveredCount ?? 0) > 0)
 }
 
-/** Replacements running in this process, by environment, shop and order. */
-const replacing = new Set<string>()
+interface Lock {
+  kind: 'order' | 'replace'
+  orderNumber: string
+  /** The steve_conflict message when someone else holds it. */
+  busy: string
+}
 
-/** Order numbers a running write in this process is about to create, by environment and shop. */
-const creating = new Set<string>()
+/**
+ * Runs `run` while holding the locks (in the order given; the shared order
+ * number first), all released afterwards whatever happens. `order` guards a
+ * number being created, `replace` an order being replaced, for this
+ * environment and shop, across every steve-mcp on this computer.
+ */
+async function withLocks<T>(ctx: ToolContext, locks: readonly Lock[], run: () => Promise<T>): Promise<T> {
+  const releases: Array<() => Promise<void>> = []
+  try {
+    for (const lock of locks) {
+      const release = await ctx.locks.acquire(`${lock.kind}:${ctx.env}:${ctx.steve.shopCode}:${lock.orderNumber}`)
+      if (release === undefined) throw new ToolError('steve_conflict', lock.busy)
+      releases.push(release)
+    }
+    return await run()
+  } finally {
+    for (const release of releases.reverse()) await release()
+  }
+}
+
+const ELSEWHERE = 'on this computer (this app or another steve-mcp)'
+
+/** The line order_replace adds to the new order's notes, so a replacement can be found from its notes. */
+function replacementMarker(orderNumber: string): string {
+  return `[replaces order ${orderNumber}]`
+}
+
+/**
+ * Live orders that look like a replacement of `old`: numbered <old>-<anything>,
+ * or carrying the marker in their notes. Steve's order search matches parts of
+ * order numbers (not notes), so it searches the number, and for a number in a
+ * series (X-2) also its base, where a sibling replacement (X-3) is listed.
+ */
+async function findReplacements(ctx: ToolContext, old: string, skip: readonly string[]): Promise<Order[]> {
+  const chain = /^(.+)-(\d{1,2})$/.exec(old)
+  // Steve searches only terms of at least 2 characters.
+  const terms = [old, ...(chain === null ? [] : [chain[1]])].filter((term) => term.length >= 2)
+  const marker = replacementMarker(old)
+  const found = new Map<string, Order>()
+  for (const term of terms) {
+    const rows = await ctx.steve.listAll(
+      ({ page, pageSize }) =>
+        ctx.steve.api.GET('/order', {
+          params: { query: { 'filter[shopCode]': ctx.steve.shopCode, 'filter[search]': term, page, pageSize } },
+        }),
+      { maxPages: 10 },
+    )
+    for (const row of rows as Order[]) {
+      const number = numberOf(row)
+      if (number === old || skip.includes(number) || DEAD_STATUSES.has(String(row.status))) continue
+      const notes = typeof row.orderNotes === 'string' ? row.orderNotes : ''
+      if (number.startsWith(`${old}-`) || notes.includes(marker)) found.set(number, row)
+    }
+  }
+  return [...found.values()]
+}
+
+function describeOrders(orders: readonly Order[]): string {
+  return orders.map((order) => `${numberOf(order)} (status ${order.status ?? 'unknown'})`).join(', ')
+}
 
 interface ProductRow {
   productNumber?: string
@@ -204,6 +267,54 @@ async function checkProducts(ctx: ToolContext, items: readonly ItemInput[]) {
   return { titles, warnings }
 }
 
+interface CountryRow {
+  countryCode?: string
+  currencyCode?: string
+  customsClearanceRequired?: boolean
+  phoneRequired?: boolean
+}
+
+/**
+ * What Steve needs for the delivery country (GET /country): that it ships
+ * there; for a customs country, a price on every item and the delivery costs;
+ * a phone where the country requires one; and the country's currency on
+ * every price. Steve would refuse the create otherwise, which for a
+ * replacement means after the old order is already canceled.
+ */
+async function checkDestination(ctx: ToolContext, input: OrderInput): Promise<void> {
+  const rows: CountryRow[] = await ctx.steve.listAll(
+    ({ page, pageSize }) => ctx.steve.api.GET('/country', { params: { query: { shopCode: ctx.steve.shopCode, page, pageSize } } }),
+    { maxPages: 5 },
+  )
+  const code = input.deliveryAddress.countryCode
+  const country = rows.find((row) => row.countryCode === code)
+  if (country === undefined) {
+    throw new ToolError('preflight_failed', `Steve does not list ${code} as a shipping country for this shop. Check the country with country_list.`)
+  }
+  const missing: string[] = []
+  if (country.customsClearanceRequired === true) {
+    const unpriced = input.items.filter((item) => item.price === undefined).map((item) => item.productNumber)
+    if (unpriced.length > 0) missing.push(`an item price on ${unpriced.join(', ')} (customs clearance)`)
+    if (input.deliveryCosts === undefined) missing.push('deliveryCosts (customs clearance)')
+  }
+  if (country.phoneRequired === true && input.customer?.phone === undefined) missing.push('customer.phone')
+  if (missing.length > 0) {
+    throw new ToolError('preflight_failed', `Steve needs more for an order to ${code}: ${missing.join('; ')}. Add it and run the preview again.`)
+  }
+  const currency = country.currencyCode
+  if (currency === undefined) return
+  const other = [
+    ...input.items.filter((item) => item.price !== undefined && item.price.currencyCode !== currency).map((item) => item.productNumber),
+    ...((input.deliveryCosts ?? []).some((cost) => cost.currencyCode !== currency) ? ['deliveryCosts'] : []),
+  ]
+  if (other.length > 0) {
+    throw new ToolError(
+      'preflight_failed',
+      `Orders to ${code} must use ${currency}; another currency is on: ${other.join(', ')}. Use ${currency} and run the preview again.`,
+    )
+  }
+}
+
 async function checkDeliveryService(ctx: ToolContext, code: string): Promise<void> {
   const services = await ctx.steve.listAll(
     ({ page, pageSize }) => ctx.steve.api.GET('/delivery-service', { params: { query: { page, pageSize } } }),
@@ -246,6 +357,7 @@ function checkLocally(input: OrderInput): LocalOrder {
 async function prepareOrder(ctx: ToolContext, local: LocalOrder): Promise<PreparedOrder> {
   const { input } = local
   const products = await checkProducts(ctx, input.items)
+  await checkDestination(ctx, input)
   const warnings = [...local.warnings, ...products.warnings]
   if (input.deliveryService !== undefined) {
     await checkDeliveryService(ctx, input.deliveryService)
@@ -368,19 +480,9 @@ export const orderCreate = defineWriteTool({
     }
   },
   async execute(ctx, write) {
-    const claim = `${ctx.env}:${ctx.steve.shopCode}:${write.payload.orderNumber}`
-    if (creating.has(claim)) {
-      throw new ToolError(
-        'steve_conflict',
-        `A replacement running in this app is about to create order ${write.payload.orderNumber}. Nothing was sent. Check with order_get.`,
-      )
-    }
-    creating.add(claim)
-    try {
-      return await createOrder(ctx, write.payload)
-    } finally {
-      creating.delete(claim)
-    }
+    const { orderNumber } = write.payload
+    const busy = `Another order write ${ELSEWHERE} is creating order ${orderNumber}. Nothing was sent. Check with order_get.`
+    return withLocks(ctx, [{ kind: 'order', orderNumber, busy }], () => createOrder(ctx, write.payload))
   },
 })
 
@@ -572,7 +674,7 @@ function incomplete(
   extra: Record<string, unknown> = {},
 ): ToolError {
   const old = payload.orderNumber
-  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list, and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
+  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list (search "${old}": a replacement is numbered ${old}-<suffix> and its notes carry "${replacementMarker(old)}"), and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
   return new ToolError('replace_incomplete', message + recovery, {
     details: {
       stage,
@@ -607,6 +709,9 @@ export const orderReplace = defineWriteTool({
     deliveryAddress: addressPatch.optional(),
     items: itemsField('All lines of the new order (replaces the old lines; prices are kept for products that stay).').optional(),
     deliveryService: deliveryServiceField.optional(),
+    deliveryCosts: orderBodyShape.deliveryCosts.describe(
+      'Delivery costs for the new order (replace the copied ones); a customs country needs them.',
+    ),
     suffix: z
       .string()
       .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,29}$/, 'Use letters, digits, dots, dashes or underscores (up to 30).')
@@ -636,17 +741,29 @@ export const orderReplace = defineWriteTool({
       )
     }
     const copy = copyOrder(original, viennaToday())
-    const merged: OrderInput = { ...copy.input, orderNotes: input.orderNotes }
+    const marker = replacementMarker(old)
+    const orderNotes = input.orderNotes.includes(marker) ? input.orderNotes : `${input.orderNotes} ${marker}`
+    const merged: OrderInput = { ...copy.input, orderNotes }
     if (input.deliveryAddress !== undefined) {
       merged.deliveryAddress = mergeAddress(copy.input.deliveryAddress, input.deliveryAddress as Record<string, string | null | undefined>)
     }
     if (input.items !== undefined) {
-      const kept = new Map(copy.input.items.map((item) => [item.productNumber, item]))
-      merged.items = input.items.map((item) =>
-        compact({ ...item, title: item.title ?? kept.get(item.productNumber)?.title, price: item.price ?? kept.get(item.productNumber)?.price }) as ItemInput,
-      )
+      const known = new Map<string, ItemInput[]>()
+      for (const item of copy.input.items) known.set(item.productNumber, [...(known.get(item.productNumber) ?? []), item])
+      merged.items = input.items.map((item) => {
+        const lines = known.get(item.productNumber) ?? []
+        const prices = [...new Set(lines.map((line) => priceText(line.price)))]
+        if (item.price === undefined && prices.length > 1) {
+          throw new ToolError(
+            'preflight_failed',
+            `Order ${old} has ${item.productNumber} on lines with different prices (${prices.join('; ')}). Give the price for ${item.productNumber} in items.`,
+          )
+        }
+        return compact({ ...item, title: item.title ?? lines[0]?.title, price: item.price ?? lines[0]?.price }) as ItemInput
+      })
     }
     if (input.deliveryService !== undefined) merged.deliveryService = input.deliveryService
+    if (input.deliveryCosts !== undefined) merged.deliveryCosts = input.deliveryCosts
     const address = replaceAddress.safeParse(merged.deliveryAddress)
     if (!address.success) {
       const fields = [...new Set(address.error.issues.map((issue) => String(issue.path[0])))]
@@ -675,6 +792,14 @@ export const orderReplace = defineWriteTool({
     }
     const local = checkLocally(merged)
     const newOrderNumber = await nextOrderNumber(ctx, old, input.suffix)
+    const replacements = await findReplacements(ctx, old, [])
+    if (replacements.length > 0) {
+      throw new ToolError(
+        'preflight_failed',
+        `Steve already has a live order that looks like a replacement of ${old}: ${describeOrders(replacements)}. Replacing ${old} again could send the goods twice. Check it with order_get, and cancel it first if it is wrong.`,
+        { details: { replacements: replacements.map(numberOf) } },
+      )
+    }
     const prepared = await prepareOrder(ctx, local)
     const next = prepared.input
     const changes = describeChanges(copy.input, next).map((line) => `- ${line}`)
@@ -699,22 +824,18 @@ export const orderReplace = defineWriteTool({
   async execute(ctx, write) {
     const payload = write.payload
     const { orderNumber: old, newOrderNumber } = payload
-    const key = `${ctx.env}:${ctx.steve.shopCode}:${old}`
-    const claim = `${ctx.env}:${ctx.steve.shopCode}:${newOrderNumber}`
-    if (replacing.has(key)) {
-      throw new ToolError('steve_conflict', `Another replacement of order ${old} is running in this app. Nothing was changed by this one.`)
-    }
-    if (creating.has(claim)) {
-      throw new ToolError('steve_conflict', `Another write in this app is creating order ${newOrderNumber}. Nothing was changed. Run the preview again for a new number.`)
-    }
-    replacing.add(key)
-    creating.add(claim)
-    try {
-      return await replaceOrder(ctx, write)
-    } finally {
-      replacing.delete(key)
-      creating.delete(claim)
-    }
+    return withLocks(
+      ctx,
+      [
+        {
+          kind: 'order',
+          orderNumber: newOrderNumber,
+          busy: `Another order write ${ELSEWHERE} is creating order ${newOrderNumber}. Nothing was changed. Run the preview again for a new number.`,
+        },
+        { kind: 'replace', orderNumber: old, busy: `Another replacement of order ${old} is running ${ELSEWHERE}. Nothing was changed by this one.` },
+      ],
+      () => replaceOrder(ctx, write),
+    )
   },
 })
 
@@ -726,7 +847,18 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
 
   const date = payload.finishWith.desiredShippingDate
   const datePassed = () => date !== undefined && date < viennaToday()
-  // Nothing has changed yet: the old order must still be there and the new number free.
+  // A product that became unorderable since the preview would make the create fail after the cancel.
+  await checkProducts(ctx, payload.finishWith.items)
+  const appeared = await findReplacements(ctx, old, [newOrderNumber])
+  if (appeared.length > 0) {
+    throw new ToolError(
+      'steve_conflict',
+      `A replacement of ${old} appeared after the preview: ${describeOrders(appeared)}. Nothing was changed. Check it with order_get.`,
+      { details: { replacements: appeared.map(numberOf) } },
+    )
+  }
+  // Nothing has changed yet: the old order must still be there and the new number free. Read
+  // after the checks above, so the state checked below (cancelable above all) is fresh.
   const known = await takenNumbers(ctx, [old, newOrderNumber])
   const current = known.get(old)
   if (current === undefined) {
@@ -739,7 +871,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
     )
   }
 
-  const lookFirst = 'Look for a replacement with order_list before you create one with order_create.'
+  const lookFirst = `Look for a replacement with order_list (search "${old}") before you create one with order_create.`
   if (isCanceled(current)) {
     throw new ToolError('steve_conflict', `Order ${old} was canceled after the preview (perhaps by another replacement). Nothing was changed. ${lookFirst}`)
   }
@@ -752,8 +884,6 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
   if (openLines(current) !== payload.lines) {
     throw new ToolError('steve_conflict', `The lines of order ${old} changed after the preview. Nothing was changed. Run the preview again.`)
   }
-  // A product that became unorderable since the preview would make the create fail after the cancel.
-  await checkProducts(ctx, payload.finishWith.items)
   if (current.cancelable !== true) {
     throw new ToolError(
       'steve_conflict',
@@ -806,7 +936,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel_check',
-      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check what shipped with order_get, then create what is still missing with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ${old}.`,
+      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check ${old} with order_get and wait until every line shows all its units canceled or delivered (canceled plus delivered equals ordered; only then is its stock released). Then create only what did not ship with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ${old}.`,
       { cancelChecks: checks },
     )
   }
@@ -850,7 +980,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       error.code === 'steve_outcome_unknown'
         ? `${lead} Steve did not confirm whether ${newOrderNumber} was created. Check with order_get ${newOrderNumber} first. Only if it does not exist, create it with order_create and details.finishWith.input.`
         : error.code === 'already_exists'
-          ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith.input and another orderNumber (never ${old}).`
+          ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith.input and another orderNumber that starts with ${old}- (never ${old}).`
           : `${lead} Steve refused to create ${newOrderNumber}: ${toToolError(err).message} The customer has no live order now. Fix the cause and run order_create with details.finishWith.input (preview, then confirm). Never re-create under ${old}.`
     throw incomplete(ctx, payload, 'create', message, compact({ steveErrorCodes: steveErrorCodes(err) }))
   }

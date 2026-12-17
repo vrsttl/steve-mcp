@@ -653,7 +653,7 @@ describe('order_replace preview', () => {
 
   it('uses a given suffix when it is free', async () => {
     const h = writeHarness()
-    const book = orderBook({ 'ORD-100': liveOrder, 'ORD-100-TAKEN': { orderNumber: 'ORD-100-TAKEN' } })
+    const book = orderBook({ 'ORD-100': liveOrder, 'ORD-100-TAKEN': { orderNumber: 'ORD-100-TAKEN', status: 'canceled' } })
     catalog()
     const preview = resultOf(await h.run('order_replace', { ...replaceInput, suffix: 'WIEDERHOLT' }))
     expect(query(book.lists[0].url)['filter[orderNumber]']).toBe('ORD-100-WIEDERHOLT')
@@ -1246,9 +1246,9 @@ describe('order_replace confirm', () => {
     expect(await readdir(dir)).toHaveLength(1)
     await replacing!()
     expect(canceled).toHaveLength(0)
+    const third = resultOf(await h.run('order_replace', replaceInput))
     book.reads('ORD-100', canceledLiveOrder)
     book.reads('ORD-100-2', replacementOrder)
-    const third = resultOf(await h.run('order_replace', replaceInput))
     expect(resultOf(await h.run('order_replace', confirmOf(third)))).toMatchObject({ replaced: true })
     expect(await readdir(dir)).toEqual([])
   })

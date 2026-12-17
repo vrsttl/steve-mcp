@@ -12,6 +12,7 @@ import { createConfirmationStore, type ConfirmationStore } from '../confirmation
 import { ToolError, toToolError, type ToolErrorBody } from '../errors.js'
 import { errorKind } from '../logger.js'
 import { overrideOnlyCounter, type OrderCounter } from '../order-count.js'
+import { createMemoryLocks, type OrderLocks } from '../order-lock.js'
 import { resolveSteveEnv, type Tenant } from '../tenant.js'
 import { apiBudgetStatus } from './budget-status.js'
 import { deliveryDocument, deliveryList } from './deliveries.js'
@@ -86,11 +87,13 @@ export interface ToolDeps {
   confirmations?: ConfirmationStore
   writeAudit?: WriteAuditSink
   sleep?: (ms: number) => Promise<void>
+  locks?: OrderLocks
 }
 
 /** Used when no tracker or store is given (tests). */
 const fallbackBudget = createBudgetTracker()
 const fallbackConfirmations = createConfirmationStore()
+const fallbackLocks = createMemoryLocks()
 /** The wait a tool gets when the deps bring none. */
 export const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -152,6 +155,7 @@ export async function runTool(
           confirmations: deps.confirmations ?? fallbackConfirmations,
           writeAudit: deps.writeAudit ?? noopWriteAudit,
           sleep: deps.sleep ?? realSleep,
+          locks: deps.locks ?? fallbackLocks,
         },
         input,
       )

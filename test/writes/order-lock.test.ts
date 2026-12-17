@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { LOCK_TTL_MS, createFileLocks, createMemoryLocks, defaultLockDir } from '../../src/order-lock.js'
+import { LOCK_TTL_MS, createFileLocks, createMemoryLocks } from '../../src/order-lock.js'
 
 async function lockDir(): Promise<string> {
   return join(await mkdtemp(join(tmpdir(), 'steve-mcp-lock-')), 'locks')
@@ -82,9 +82,7 @@ describe('createFileLocks', () => {
     await expect(createFileLocks(notADir).acquire('k')).rejects.toThrow()
   })
 
-  it('lives in ~/.steve-mcp/locks', () => {
-    expect(defaultLockDir('/home/op')).toBe(join('/home/op', '.steve-mcp', 'locks'))
-    expect(defaultLockDir()).toMatch(/\.steve-mcp[/\\]locks$/)
+  it('takes a lock to be left behind after 10 minutes', () => {
     expect(LOCK_TTL_MS).toBe(10 * 60 * 1000)
   })
 })
