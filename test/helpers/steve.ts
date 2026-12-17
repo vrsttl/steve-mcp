@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll } from 'vitest'
 import type { WriteAuditEntry } from '../../src/audit-log.js'
 import { createBudgetTracker, type BudgetTracker } from '../../src/budget.js'
 import { createConfirmationStore } from '../../src/confirmations.js'
+import type { OrderLocks } from '../../src/order-lock.js'
 import { createClientFactory } from '../../src/steve-client.js'
 import type { Tenant } from '../../src/tenant.js'
 import type { AuditSink, ToolDefinition } from '../../src/tools/define.js'
@@ -147,6 +148,8 @@ export interface WriteHarnessOptions {
   tenant?: Tenant
   now?: () => number
   tools?: readonly ToolDefinition[]
+  /** Order locks (default: the in-memory fallback of runTool). */
+  locks?: OrderLocks
 }
 
 /** Runs tools with one shared confirmation store, budget and an in-memory audit log. */
@@ -172,6 +175,7 @@ export function writeHarness(opts: WriteHarnessOptions = {}) {
         sleep: async (ms) => {
           sleeps.push(ms)
         },
+        locks: opts.locks,
       },
       opts.tools ?? TOOLS,
     )

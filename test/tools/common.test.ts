@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   compact,
+  dateField,
   decodeCursor,
   encodeCursor,
   fetchPage,
@@ -16,6 +17,15 @@ import {
 import { isFileResult } from '../../src/tools/define.js'
 
 describe('helpers', () => {
+  it('dateField takes real calendar dates only', () => {
+    const field = dateField('A date.')
+    for (const ok of ['2099-02-28', '2096-02-29', '2026-12-31']) expect(field.safeParse(ok).success, ok).toBe(true)
+    for (const bad of ['2099-02-29', '2026-13-01', '2026-04-31', '2026-00-10', '0099-01-01', '2026-1-01']) {
+      expect(field.safeParse(bad).success, bad).toBe(false)
+    }
+    expect(field.safeParse('2099-02-29').error?.issues.map((i) => i.message)).toEqual(['Use a real calendar date, for example 2026-02-28.'])
+  })
+
   it('toDateTime writes the one shape Steve accepts (Y-m-d\\TH:i:sP)', () => {
     expect(toDateTime(undefined, false)).toBeUndefined()
     expect(toDateTime('2026-12-01', false)).toBe('2026-12-01T00:00:00+00:00')

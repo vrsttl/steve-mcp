@@ -65,6 +65,13 @@ export const discontinuedProducts = [
   { productNumber: 'tomato-400', productStatus: 'enabled', available: 5 },
 ]
 
+/** Shipping countries as GET /country lists them: AT plain, CH with customs and a phone, HU in HUF. */
+export const countries = [
+  { countryCode: 'AT', currencyCode: 'EUR', customsClearanceRequired: false, phoneRequired: false },
+  { countryCode: 'CH', currencyCode: 'CHF', customsClearanceRequired: true, phoneRequired: true },
+  { countryCode: 'HU', currencyCode: 'HUF', customsClearanceRequired: false, phoneRequired: false },
+]
+
 export const services = [
   { code: 'post_at', name: 'Post AT' },
   { code: 'dhl', name: 'DHL' },
@@ -185,7 +192,7 @@ export const replacementInput: OrderInput = {
     { productNumber: 'flour-1kg', count: 2, title: 'Tipo 00 flour 1 kg', price: { value: 2.5, currencyCode: 'EUR', type: 'gross', vat: 10 } },
     { productNumber: 'tomato-400', count: 1, price: { value: 3, currencyCode: 'EUR', type: 'net', vat: 10 } },
   ],
-  orderNotes: 'Postal code corrected, replaces ORD-100.',
+  orderNotes: 'Postal code corrected, replaces ORD-100. [replaces order ORD-100]',
   deliverySlipNotes: 'Thank you for your order',
   desiredShippingDate: '2099-03-01',
   externalOrderId: 'shop-100',
