@@ -66,10 +66,11 @@ export const productSetMinStock = defineWriteTool({
   async execute(ctx, write) {
     const { productNumber, minAvailableStock } = write.payload
     const body: SteveSchemas['patchProduct'] = { minAvailableStock }
-    await ctx.steve.api.PATCH('/product/{productNumber}', {
+    const patched = await ctx.steve.api.PATCH('/product/{productNumber}', {
       params: { path: { productNumber }, query: { shopCode: ctx.steve.shopCode } },
       body,
     })
+    requireData(patched.data)
     const before = write.context.before as MinStock
     let after: MinStock
     try {

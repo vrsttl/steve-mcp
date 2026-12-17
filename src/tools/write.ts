@@ -165,13 +165,6 @@ export function defineWriteTool<F extends z.ZodRawShape, P>(spec: WriteToolSpec<
   }
 
   async function confirm(ctx: ToolContext, id: string, input: Record<string, unknown>) {
-    const extra = fieldNames.filter((key) => input[key] !== undefined)
-    if (extra.length > 0) {
-      throw new ToolError(
-        'invalid_input',
-        `To confirm, send only env and confirmation_id; the change is the one from the preview. Remove: ${extra.join(', ')}.`,
-      )
-    }
     const audit = (entry: { target: string; outcome: WriteOutcome; err?: unknown; code?: string }) => {
       const record: Parameters<ToolContext['writeAudit']>[0] = {
         ts: new Date().toISOString(),
@@ -187,6 +180,15 @@ export function defineWriteTool<F extends z.ZodRawShape, P>(spec: WriteToolSpec<
       const codes = steveErrorCodes(entry.err)
       if (codes.length > 0) record.steveErrorCodes = codes
       return ctx.writeAudit(record)
+    }
+    const extra = fieldNames.filter((key) => input[key] !== undefined)
+    if (extra.length > 0) {
+      // Refused before the id is taken, so the corrected id-only call still works.
+      await audit({ target: '(unknown)', outcome: 'confirmation_invalid', code: 'invalid_input' })
+      throw new ToolError(
+        'invalid_input',
+        `To confirm, send only env and confirmation_id; the change is the one from the preview. Remove: ${extra.join(', ')}.`,
+      )
     }
     let write
     try {

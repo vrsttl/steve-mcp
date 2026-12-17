@@ -8,6 +8,16 @@ import { pathReferenceField } from './draft-writes.js'
 import { inboundRow } from './inbound.js'
 import { defineWriteTool, noChange, type ConflictAnswer } from './write.js'
 
+/**
+ * The answer to an accepted write, when it carries at least one of `keys`. An empty answer
+ * throws steve_unexpected_response, which the confirm step reports as outcome unknown.
+ */
+function writeAnswer<T extends object>(data: T | undefined, keys: readonly (keyof T)[]): T {
+  const answer = requireData(data)
+  if (keys.some((key) => answer[key] != null)) return answer
+  throw new ToolError('steve_unexpected_response', 'Steve accepted the request but sent no usable answer.')
+}
+
 /** The reference of an existing inbound delivery, as long as creation accepts. */
 function inboundReferenceField() {
   return pathReferenceField('inbound delivery number', 248, 'The inbound delivery number.')
@@ -229,7 +239,7 @@ export const inboundDeliveryCreate = defineWriteTool({
       body: write.payload.body,
     })
     return {
-      inboundDelivery: inboundRow(requireData(result.data)),
+      inboundDelivery: inboundRow(writeAnswer(result.data, ['inboundDeliveryNumber', 'status'])),
       message: 'The warehouse now expects this delivery. Follow it with inbound_delivery_get.',
     }
   },
@@ -278,7 +288,7 @@ export const inboundDeliveryCancel = defineWriteTool({
       const result = await ctx.steve.api.POST('/inbound-delivery/{inboundDeliveryNumber}/cancel', {
         params: { path: { inboundDeliveryNumber: number }, query: { shopCode: ctx.steve.shopCode } },
       })
-      const inbound = requireData(result.data)
+      const inbound = writeAnswer(result.data, ['inboundDeliveryNumber', 'status'])
       return { canceled: true, inboundDeliveryNumber: number, status: inbound.status, message: 'The inbound delivery is canceled.' }
     } catch (err) {
       if (
@@ -360,7 +370,7 @@ export const inboundTrackingUrlAdd = defineWriteTool({
     return compact({
       added: true,
       inboundDeliveryNumber,
-      trackingUrlId: requireData(result.data).trackingUrlId,
+      trackingUrlId: writeAnswer(result.data, ['trackingUrl', 'trackingUrlId']).trackingUrlId,
       message: 'The tracking link is added.',
     })
   },
