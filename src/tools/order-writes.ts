@@ -478,7 +478,7 @@ interface ReplacePayload {
 function incomplete(
   ctx: ToolContext,
   payload: ReplacePayload,
-  stage: 'cancel_check' | 'create',
+  stage: 'cancel' | 'cancel_check' | 'create',
   message: string,
   extra: Record<string, unknown> = {},
 ): ToolError {
@@ -642,8 +642,15 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
         { details: { steveErrorCodes: steveErrorCodes(err) } },
       )
     }
-    await step('cancel', old, outcomeOf(confirmError(err, { checkWith: 'order_get', conflicts: CANCEL_CONFLICTS }).code), err)
-    throw err
+    const error = confirmError(err, { checkWith: 'order_get', conflicts: CANCEL_CONFLICTS })
+    await step('cancel', old, outcomeOf(error.code), err)
+    if (error.code !== 'steve_outcome_unknown') throw err
+    throw incomplete(
+      ctx,
+      payload,
+      'cancel',
+      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ${old}.`,
+    )
   }
   await step('cancel', old, 'ok')
 
