@@ -8,7 +8,6 @@ import {
   dateTimeField,
   envField,
   fetchPage,
-  idField,
   joinList,
   limitField,
   listAnswer,
