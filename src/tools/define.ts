@@ -44,6 +44,8 @@ export interface ToolContext {
   confirmations: ConfirmationStore
   /** The local audit log of confirmed writes. */
   writeAudit: WriteAuditSink
+  /** Waits between read-backs (order_replace polls a cancel). */
+  sleep(ms: number): Promise<void>
 }
 
 /** MCP tool annotations (hints for clients, not enforcement). */

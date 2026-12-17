@@ -12,7 +12,7 @@ import { defineWriteTool, noChange, type ConflictAnswer } from './write.js'
  * The answer to an accepted write, when it carries at least one of `keys`. An empty answer
  * throws steve_unexpected_response, which the confirm step reports as outcome unknown.
  */
-function writeAnswer<T extends object>(data: T | undefined, keys: readonly (keyof T)[]): T {
+export function writeAnswer<T extends object>(data: T | undefined, keys: readonly (keyof T)[]): T {
   const answer = requireData(data)
   if (keys.some((key) => answer[key] != null)) return answer
   throw new ToolError('steve_unexpected_response', 'Steve accepted the request but sent no usable answer.')
@@ -24,7 +24,7 @@ function inboundReferenceField() {
 }
 
 /** Today's date (YYYY-MM-DD) in Austria, where the warehouse is. */
-function viennaToday(): string {
+export function viennaToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(new Date())
 }
 

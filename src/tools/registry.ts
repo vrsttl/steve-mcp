@@ -29,6 +29,7 @@ import {
 import { inboundDeliveryGet, inboundDeliveryList } from './inbound.js'
 import { inboundDeliveryCancel, inboundDeliveryCreate, inboundTrackingUrlAdd } from './inbound-writes.js'
 import { productSetMinStock } from './min-stock.js'
+import { orderCancel, orderCreate, orderReplace } from './order-writes.js'
 import { orderGet, orderList } from './orders.js'
 import { productGet, productJournal, productList } from './products.js'
 import { deliveryExpenseQuote, deliveryServiceList } from './quotes.js'
@@ -65,6 +66,9 @@ export const TOOLS: readonly ToolDefinition[] = [
   inboundDeliveryCreate,
   inboundDeliveryCancel,
   inboundTrackingUrlAdd,
+  orderCreate,
+  orderCancel,
+  orderReplace,
 ]
 
 export function findTool(name: string, tools: readonly ToolDefinition[] = TOOLS): ToolDefinition | undefined {
@@ -81,11 +85,14 @@ export interface ToolDeps {
   orderCount?: OrderCounter
   confirmations?: ConfirmationStore
   writeAudit?: WriteAuditSink
+  sleep?: (ms: number) => Promise<void>
 }
 
 /** Used when no tracker or store is given (tests). */
 const fallbackBudget = createBudgetTracker()
 const fallbackConfirmations = createConfirmationStore()
+/** The wait a tool gets when the deps bring none. */
+export const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** On success, `env` names the Steve environment that answered. */
 export type ToolOutcome = { ok: true; env: SteveEnv; result: unknown } | { ok: false; error: ToolErrorBody }
@@ -144,6 +151,7 @@ export async function runTool(
           orderCount,
           confirmations: deps.confirmations ?? fallbackConfirmations,
           writeAudit: deps.writeAudit ?? noopWriteAudit,
+          sleep: deps.sleep ?? realSleep,
         },
         input,
       )

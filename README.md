@@ -2,7 +2,7 @@
 
 > **Unofficial.** This project is not affiliated with, endorsed by, or supported by niceshops GmbH or Steve. "Steve" and "niceshops" are names of their respective owners.
 
-A local Model Context Protocol (MCP) server that gives AI apps tools for the Steve Fulfillment API v2: read tools for orders, deliveries, stock, products, inbound deliveries and reports, and write tools (each previewed, then confirmed) for minimum stock, product drafts and inbound deliveries. It runs on your own computer over stdio. Built on `@vrsttl/steve-api-client`.
+A local Model Context Protocol (MCP) server that gives AI apps tools for the Steve Fulfillment API v2: read tools for orders, deliveries, stock, products, inbound deliveries and reports, and write tools (each previewed, then confirmed) for minimum stock, product drafts, inbound deliveries and orders. It runs on your own computer over stdio. Built on `@vrsttl/steve-api-client`.
 
 ## Privacy model
 
@@ -228,10 +228,28 @@ Each takes an optional `env` (`sandbox` or `prod`); without it the default envir
 | `inbound_delivery_create` | the reference is new; the supplier (by number or name, as `supplier_list` shows it); every product is activated (a draft cannot be announced); warns when Steve lists a product with another supplier | `POST /inbound-delivery/{inboundDeliveryNumber}` |
 | `inbound_delivery_cancel` | the delivery exists; warns when receiving has started | `POST /inbound-delivery/{inboundDeliveryNumber}/cancel` |
 | `inbound_tracking_url_add` | the delivery exists and does not have the link yet; links with a user name or password are refused, and links are shown without a fragment or token-like query values | `POST /inbound-delivery/{inboundDeliveryNumber}/tracking-url` |
+| `order_create` | the order number is new (one batched `GET /order` by number; a canceled number counts as taken); every product exists and can be ordered (warns when stock is short); the delivery address goes through the client's address normalizer and the preview shows it as Steve will get it; a requested delivery service exists | `POST /order/{orderNumber}`, then reads the order back |
+| `order_cancel` | the order exists; shows its status and whether Steve still allows a cancel; says when it is already canceled | `POST /order/{orderNumber}/cancel`, then reads the order back (status, stock released) |
+| `order_replace` | the order exists, has not shipped and is cancelable; builds the new order (a copy plus your changes, with `orderNotes`), finds the next free number and lists the changes in plain words; then the same checks as `order_create` | `POST /order/{orderNumber}/cancel`, read-backs until canceled, `POST /order/{newOrderNumber}`, read-back |
 
-`product_draft_delete` and `inbound_delivery_cancel` are marked destructive (`destructiveHint`); every write tool has `readOnlyHint: false`, so apps that ask before such tools run will ask.
+`product_draft_delete`, `inbound_delivery_cancel`, `order_cancel` and `order_replace` are marked destructive (`destructiveHint`); every write tool has `readOnlyHint: false`, so apps that ask before such tools run will ask.
 
-There is no tool that changes an existing order, and none for roles or permissions.
+There is no tool for roles or permissions.
+
+**Orders are never changed in place.** A Steve order is immutable once created; no tool patches it. To change one, `order_replace`:
+
+1. cancels it (`POST /order/{orderNumber}/cancel`; an "already canceled" answer counts as done),
+2. reads it back, up to 5 times about 2 seconds apart, until Steve shows it `canceled` and every line canceled, which is how the order shows its stock reservation released (Steve's stock references do not name the order),
+3. creates the new order under the next free number, `<number>-2`, `-3`, ... (a number ending in `-2` to `-99` continues its base's series when Steve has the base order), or `<number>-<suffix>` when you give `suffix`,
+4. reads the new order back.
+
+- The new order is the old one copied (customer, both addresses, open lines with their prices, slip notes, references, delivery costs) plus your changes: `orderNotes` (required), any delivery address fields, all lines (`items`, keeping known prices and titles) and a delivery service. The "sticker" line Steve adds to every order by itself, a desired shipping date in the past and Amazon references are not copied; the preview says so.
+- Before the cancel, the confirm checks again that the old order is listed and the new number is free; otherwise nothing is changed.
+- A canceled number is burned: it is never used again, and nothing is ever re-created under it.
+- If the cancel went through but the order does not show canceled within the checks, or the create then fails or is not confirmed, the answer is `replace_incomplete`. It says in capitals that the replacement is not finished and gives the exact `order_create` input to finish by hand in `details.finishWith` (with what to check first when the outcome is unknown).
+- Each step is written to the audit log (`step`: `cancel`, `cancel_check`, `create`, `read_back`) next to the usual line for the confirm.
+- Steve picks the carrier itself. In the sandbox (2026-12-17) it ignored a requested delivery service and accepted unknown codes, so the tools check the code against `GET /delivery-service`, send it, warn that Steve may ignore it, and report what Steve chose. Put a carrier request in `orderNotes` when it matters. Any order note holds the order for a manual check (`examination`) before it ships.
+- `order_cancel` maps Steve's conflicts: `ORDER_ALREADY_CANCELED` counts as done; `ORDER_NOT_CANCELABLE` and `ORDER_CANCELLATION_ALREADY_EXISTS` (a cancel waiting for niceshops to approve it by hand) answer `steve_conflict` with a plain message. `order_create` answers `already_exists` for `ORDER_ALREADY_EXISTS`, never a silent success.
 
 How a write works:
 
@@ -242,14 +260,14 @@ How a write works:
 - The `confirmation_id` is the SHA-256 of the tool, the environment and the payload. It is kept in memory for 10 minutes and works once. An expired, used or unknown id, or one for another tool or environment, is refused (`confirmation_invalid`); run the preview again. Restarting the app forgets every pending preview. Previewing the exact same change again gives the same id and allows one more confirm, since the id names the change, not the preview.
 - When the preview finds nothing to change (the value is already set, the link is already there), it says so and hands out no `confirmation_id`.
 - When Steve does not confirm a write (a timeout, a lost connection or a server error), the answer is `steve_outcome_unknown` and names the read tool to check with. Such a write is never retried blindly; check first.
-- Steve's documented conflicts get their own message: `already_exists` (draft, product or inbound delivery number taken), `steve_conflict` (for example `INBOUND_DELIVERY_NOT_CANCELABLE`, `AMBIGUOUS_INBOUND_DELIVERY`, `PRODUCT_DRAFT_NOT_DELETABLE`). Canceling a delivery Steve reports as already canceled counts as done. Failed pre-flight checks answer `preflight_failed`.
+- Steve's documented conflicts get their own message: `already_exists` (draft, product, inbound delivery or order number taken), `steve_conflict` (for example `INBOUND_DELIVERY_NOT_CANCELABLE`, `AMBIGUOUS_INBOUND_DELIVERY`, `PRODUCT_DRAFT_NOT_DELETABLE`). Canceling a delivery Steve reports as already canceled counts as done. Failed pre-flight checks answer `preflight_failed`.
 - Previews and confirms count against the request budget like any other call.
 
-**Audit log.** Every confirm attempt is appended as one JSON line to `~/.steve-mcp/audit.jsonl` (or `STEVE_MCP_AUDIT_LOG`), created with file mode 0600 in a 0700 folder. An entry holds the time, environment, tool, the record changed (product number, draft id or inbound delivery number), the `confirmation_id`, the outcome (`ok`, `rejected`, `outcome_unknown`, `failed`, `confirmation_invalid`) and Steve's error codes. It never holds credentials, tokens, request bodies, Steve's messages or addresses. If the file cannot be written, the write still runs and a warning goes to stderr.
+**Audit log.** Every confirm attempt is appended as one JSON line to `~/.steve-mcp/audit.jsonl` (or `STEVE_MCP_AUDIT_LOG`), created with file mode 0600 in a 0700 folder. An entry holds the time, environment, tool, the record changed (product number, draft id, inbound delivery number or order number), the `confirmation_id`, the step of a multi-step write, the outcome (`ok`, `rejected`, `outcome_unknown`, `failed`, `partial`, `confirmation_invalid`) and Steve's error codes. It never holds credentials, tokens, request bodies, Steve's messages or addresses. If the file cannot be written, the write still runs and a warning goes to stderr.
 
 ### Errors
 
-Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, `steve_outcome_unknown`, `confirmation_invalid`, `preflight_failed`, `already_exists`, `steve_conflict`, ...) and a plain message. Tokens and upstream messages are never returned, with one exception: when Steve rejects a request (`steve_rejected_request`), its `errors[].code` and `errors[].message` are shown (up to 5, each cut to 200 characters), never the rest of the response body.
+Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, `steve_outcome_unknown`, `confirmation_invalid`, `preflight_failed`, `already_exists`, `steve_conflict`, `replace_incomplete`, ...) and a plain message. Tokens and upstream messages are never returned, with one exception: when Steve rejects a request (`steve_rejected_request`), its `errors[].code` and `errors[].message` are shown (up to 5, each cut to 200 characters), never the rest of the response body.
 
 ## Budget
 
@@ -273,6 +291,7 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 | Tool error `steve_rate_limited` | Wait for the time given in `retryAfterSeconds`, and check `api_budget_status`. |
 | Tool error `confirmation_invalid` | The preview expired (10 minutes), was already confirmed, was for another environment or tool, or the app restarted. Run the preview again. |
 | Tool error `steve_outcome_unknown` | Steve may or may not have applied the write. Check with the read tool the message names before doing anything else. |
+| Tool error `replace_incomplete` | An `order_replace` stopped halfway: the old order is canceled (or its cancel was sent) but the new one does not exist. Follow the message, then call `order_create` with `details.finishWith`. Never reuse the old number. |
 | Changed a setting but nothing happens | MCP apps read the configuration when they start the server: restart the app (or reload the server). |
 
 ## Development

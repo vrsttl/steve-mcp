@@ -1,0 +1,670 @@
+/**
+ * Order writes. A Steve order is never changed in place: order_replace
+ * cancels it, waits until Steve shows it canceled with its stock released,
+ * and creates a new order under the next free number. A canceled order
+ * number is burned and never used again.
+ */
+
+import { SteveValidationError } from '@vrsttl/steve-api-client'
+import { z } from 'zod'
+
+import { ToolError, steveErrorCodes, toToolError } from '../errors.js'
+import { compact, requireData, rowsOf } from './common.js'
+import type { ToolContext } from './define.js'
+import { pathReferenceField } from './draft-writes.js'
+import { viennaToday, writeAnswer } from './inbound-writes.js'
+import {
+  ORDER_NUMBER_MAX_LENGTH,
+  addressShape,
+  buildOrderBody,
+  copyOrder,
+  deliveryServiceField,
+  describeChanges,
+  itemsField,
+  normalizeAddress,
+  orderBodyShape,
+  orderNotesField,
+  units,
+  type AddressInput,
+  type ItemInput,
+  type OrderBody,
+  type OrderInput,
+} from './order-payload.js'
+import { orderRow, type OrderLike } from './orders.js'
+import { auditEntry, confirmError, defineWriteTool, noChange, outcomeOf, type ConflictAnswer } from './write.js'
+
+/** Read-backs of a canceled order before order_replace gives up (about 8 seconds). */
+export const CANCEL_CHECKS = 5
+export const CANCEL_CHECK_DELAY_MS = 2000
+/** Replacement numbers tried: <ref>-2 to <ref>-100, in one batched read. */
+const LAST_SUFFIX = 100
+/** Product states Steve will not take an order for. */
+const NOT_ORDERABLE = new Set(['deleted', 'discontinued', 'expired', 'incorrect', 'preparation'])
+const DEAD_STATUSES = new Set(['canceled', 'deleted', 'redacted'])
+
+type Order = OrderLike & Record<string, unknown>
+
+function orderNumberField(description: string) {
+  return pathReferenceField('order number', ORDER_NUMBER_MAX_LENGTH, description)
+}
+
+function numberOf(order: { orderNumber?: unknown }): string {
+  return String(order.orderNumber)
+}
+
+async function readOrder(ctx: ToolContext, orderNumber: string): Promise<Order | undefined> {
+  // Steve answers 404 for an order it does not have (yet); the client passes that through.
+  const result = await ctx.steve.api.GET('/order/{orderNumber}', {
+    params: { path: { orderNumber }, query: { shopCode: ctx.steve.shopCode } },
+  })
+  if (result.response.status === 404) return undefined
+  return requireData(result.data) as Order
+}
+
+async function requireOrder(ctx: ToolContext, orderNumber: string): Promise<Order> {
+  const order = await readOrder(ctx, orderNumber)
+  if (order === undefined) {
+    throw new ToolError(
+      'not_found',
+      `Steve has no order "${orderNumber}". Check the number with order_list (a brand-new order can take a few minutes to appear).`,
+    )
+  }
+  return order
+}
+
+/** Order numbers Steve already has among `numbers` (any status: a canceled number is burned). */
+async function takenNumbers(ctx: ToolContext, numbers: readonly string[]): Promise<Map<string, Order>> {
+  const rows = await ctx.steve.listOrdersByNumbers(numbers)
+  return new Map(rows.map((row) => [numberOf(row), row as Order]))
+}
+
+function isCanceled(order: Order): boolean {
+  return order.status === 'canceled'
+}
+
+/**
+ * The stock reservation as Steve exposes it on the order: every line canceled
+ * (or delivered). Steve's stock references do not name the order (sandbox,
+ * 2026-12-17), so the per-line canceled count is the signal. Bundle lines carry
+ * no count and are not checked.
+ */
+function reservationReleased(order: Order): boolean {
+  return (order.orderItems ?? []).every((item) => {
+    if (typeof item.canceledCount !== 'number') return true
+    return item.canceledCount + (item.deliveredCount ?? 0) >= (item.count ?? 0)
+  })
+}
+
+interface ProductRow {
+  productNumber?: string
+  productTitle?: string | null
+  productStatus?: string | null
+  available?: number
+  overbookingPossibilityStatus?: string
+}
+
+/** Every line's product exists and can be ordered; warns when stock is short. */
+async function checkProducts(ctx: ToolContext, items: readonly ItemInput[]) {
+  const numbers = items.map((i) => i.productNumber)
+  // All states, so a product that exists but cannot be ordered is named as such.
+  const result = await ctx.steve.api.GET('/product', {
+    params: {
+      query: {
+        'filter[shopCode]': ctx.steve.shopCode,
+        'filter[productNumber]': numbers.join(','),
+        'filter[productStatus]': '_all',
+        pageSize: 100,
+      },
+    },
+  })
+  const rows: ProductRow[] = result.response.status === 404 ? [] : rowsOf(requireData(result.data))
+  const byNumber = new Map(rows.map((row) => [row.productNumber, row]))
+  const unknown = numbers.filter((n) => !byNumber.has(n))
+  if (unknown.length > 0) {
+    throw new ToolError(
+      'preflight_failed',
+      `Steve has no product ${unknown.join(', ')}. Check the numbers with product_list.`,
+      { details: { unknownProducts: unknown } },
+    )
+  }
+  const blocked = rows.filter((row) => NOT_ORDERABLE.has(String(row.productStatus)))
+  if (blocked.length > 0) {
+    throw new ToolError(
+      'preflight_failed',
+      `These products cannot be ordered: ${blocked.map((row) => `${row.productNumber} (${row.productStatus})`).join(', ')}.`,
+      { details: { notOrderable: blocked.map((row) => row.productNumber) } },
+    )
+  }
+  const warnings = items.flatMap((item) => {
+    const row = byNumber.get(item.productNumber)!
+    const available = row.available ?? 0
+    return available < item.count && row.overbookingPossibilityStatus !== 'possible'
+      ? [`${item.productNumber}: ${item.count} ordered but only ${available} available; Steve may hold the order until stock arrives.`]
+      : []
+  })
+  const titles = new Map(rows.map((row) => [row.productNumber as string, row.productTitle ?? undefined]))
+  return { titles, warnings }
+}
+
+async function checkDeliveryService(ctx: ToolContext, code: string): Promise<void> {
+  const services = await ctx.steve.listAll(
+    ({ page, pageSize }) => ctx.steve.api.GET('/delivery-service', { params: { query: { page, pageSize } } }),
+    { maxPages: 5 },
+  )
+  const codes = services.map((service) => service.code)
+  if (!codes.includes(code)) {
+    throw new ToolError(
+      'preflight_failed',
+      `Steve has no delivery service "${code}". Pick a code from delivery_service_list.`,
+    )
+  }
+}
+
+const CARRIER_WARNING =
+  'Steve picks the carrier itself and may ignore the requested delivery service (the sandbox did, 2026-12-17). If the carrier matters, also say so in orderNotes.'
+
+interface PreparedOrder {
+  input: OrderInput
+  body: OrderBody
+  titles: Map<string, string | undefined>
+  warnings: string[]
+}
+
+interface LocalOrder {
+  input: OrderInput
+  warnings: string[]
+}
+
+/** The checks that need no Steve call: the address fitted to Steve's limits, the date not in the past. */
+function checkLocally(input: OrderInput): LocalOrder {
+  const fitted = normalizeAddress(input.deliveryAddress)
+  if (input.desiredShippingDate !== undefined && input.desiredShippingDate < viennaToday()) {
+    throw new ToolError('invalid_input', 'The desired shipping date is in the past. Use today or a later date, or leave it out.')
+  }
+  return { input: { ...input, deliveryAddress: fitted.address }, warnings: fitted.note === undefined ? [] : [fitted.note] }
+}
+
+/** Checks a locally checked order against Steve and builds the body to send. */
+async function prepareOrder(ctx: ToolContext, local: LocalOrder): Promise<PreparedOrder> {
+  const { input } = local
+  const products = await checkProducts(ctx, input.items)
+  const warnings = [...local.warnings, ...products.warnings]
+  if (input.deliveryService !== undefined) {
+    await checkDeliveryService(ctx, input.deliveryService)
+    warnings.push(CARRIER_WARNING)
+  }
+  return { input, body: buildOrderBody(input, ctx.steve.shopCode), titles: products.titles, warnings }
+}
+
+function shipTo(address: AddressInput): string {
+  return `${address.city}, ${address.countryCode}`
+}
+
+function itemLines(items: readonly ItemInput[], titles: Map<string, string | undefined>): string[] {
+  return items.map((item) => {
+    const title = titles.get(item.productNumber)
+    return `- ${item.productNumber}${title === undefined ? '' : ` (${title})`}: ${item.count}`
+  })
+}
+
+function orderDetails(orderNumber: string, input: OrderInput) {
+  return compact({
+    orderNumber,
+    shipTo: input.deliveryAddress,
+    items: input.items,
+    orderNotes: input.orderNotes,
+    deliveryService: input.deliveryService,
+    desiredShippingDate: input.desiredShippingDate,
+  })
+}
+
+/** Reads a new order back; a failed read is reported, not thrown. */
+async function readBackCreated(ctx: ToolContext, orderNumber: string, body: OrderBody) {
+  let order: Order | undefined
+  try {
+    order = await readOrder(ctx, orderNumber)
+  } catch {
+    order = undefined
+  }
+  if (order === undefined) {
+    return {
+      verified: false,
+      message: `Steve accepted order ${orderNumber}, but reading it back failed (a new order can take a few minutes to appear). Check with order_get.`,
+    }
+  }
+  const asked = body.shipping?.deliveryService
+  const picked = order.shipping?.deliveryService ?? undefined
+  const carrier =
+    asked === undefined || picked === asked
+      ? ''
+      : ` Steve chose the delivery service ${picked === undefined ? '(none yet)' : `"${picked}"`} instead of "${asked}".`
+  return compact({
+    verified: true,
+    order: orderRow(order),
+    orderNotesSet: body.orderNotes === undefined ? undefined : Boolean(order.orderNotes),
+    deliveryService: picked,
+    deliveryServiceApplied: asked === undefined ? undefined : picked === asked,
+    message: `Order ${orderNumber} is at Steve with status ${order.status ?? 'unknown'}.${carrier}`,
+  })
+}
+
+const ORDER_ALREADY_EXISTS: ConflictAnswer = {
+  code: 'already_exists',
+  message:
+    'Steve already has an order with this number, so it was not created again. If an earlier attempt of this same change timed out, it is probably that one: check with order_get.',
+}
+
+const CANCEL_CONFLICTS: Record<string, ConflictAnswer> = {
+  ORDER_NOT_CANCELABLE: {
+    code: 'steve_conflict',
+    message:
+      'Steve can no longer cancel this order (the warehouse has started on it, or it has shipped). Nothing was changed. Contact niceshops support if it must be stopped.',
+  },
+  ORDER_CANCELLATION_ALREADY_EXISTS: {
+    code: 'steve_conflict',
+    message:
+      'A cancellation of this order is already pending: niceshops has to approve it by hand. Nothing more was sent. Check with order_get, or contact niceshops support.',
+  },
+}
+
+function isAlreadyCanceled(err: unknown): boolean {
+  return err instanceof SteveValidationError && err.httpStatus === 409 && steveErrorCodes(err).includes('ORDER_ALREADY_CANCELED')
+}
+
+export const orderCreate = defineWriteTool({
+  name: 'order_create',
+  title: 'Create an order',
+  description:
+    'Sends a new order to the warehouse: the order number, the delivery address, the items and optional notes. The preview checks that the number is new (a used or canceled number never comes back), that every product exists and can be ordered, and shows the delivery address as Steve will get it (a long street line is fitted to Steve\'s limits). An existing order is never changed: to change one, use order_replace.',
+  destructive: false,
+  checkWith: 'order_get',
+  conflicts: { ORDER_ALREADY_EXISTS },
+  fields: {
+    orderNumber: orderNumberField(`Your order number, unique and at most ${ORDER_NUMBER_MAX_LENGTH} characters.`),
+    ...orderBodyShape,
+  },
+  async plan(ctx, input) {
+    const { orderNumber, ...order } = input
+    const local = checkLocally(order)
+    const existing = (await takenNumbers(ctx, [orderNumber])).get(orderNumber)
+    if (existing !== undefined) {
+      throw new ToolError(
+        'already_exists',
+        `Steve already has an order "${orderNumber}" (status ${existing.status ?? 'unknown'}). Order numbers are unique and a canceled one is burned: choose another number, or look at it with order_get.`,
+      )
+    }
+    const prepared = await prepareOrder(ctx, local)
+    const { input: checked } = prepared
+    return {
+      target: orderNumber,
+      payload: { orderNumber, body: prepared.body },
+      summary: [
+        `Create order ${orderNumber} to ${shipTo(checked.deliveryAddress)}: ${checked.items.length} line(s), ${units(checked.items)} units.`,
+        ...itemLines(checked.items, prepared.titles),
+        ...(checked.orderNotes === undefined ? [] : [`Order notes: "${checked.orderNotes}"`]),
+        ...(checked.deliveryService === undefined ? [] : [`Delivery service asked for: ${checked.deliveryService}`]),
+        ...(checked.desiredShippingDate === undefined ? [] : [`Not shipped before ${checked.desiredShippingDate}.`]),
+      ],
+      warnings: prepared.warnings,
+      details: orderDetails(orderNumber, checked),
+    }
+  },
+  async execute(ctx, write) {
+    const { orderNumber, body } = write.payload
+    const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber } }, body })
+    writeAnswer(result.data, ['orderNumber', 'status'])
+    return { created: true, orderNumber, ...(await readBackCreated(ctx, orderNumber, body)) }
+  },
+})
+
+/** The order as it reads after a cancel: status and whether its stock is released. */
+async function readBackCanceled(ctx: ToolContext, orderNumber: string) {
+  let order: Order | undefined
+  try {
+    order = await readOrder(ctx, orderNumber)
+  } catch {
+    order = undefined
+  }
+  if (order === undefined) {
+    return { verified: false, message: 'Steve accepted the cancel, but reading the order back failed. Check with order_get.' }
+  }
+  const canceled = isCanceled(order)
+  const released = reservationReleased(order)
+  return {
+    verified: canceled && released,
+    status: order.status,
+    stockReleased: released,
+    message: canceled
+      ? `Order ${orderNumber} is canceled${released ? ' and its stock is released' : ', but Steve still shows stock on its lines; check with order_get'}. The number ${orderNumber} can never be used again.`
+      : `Steve accepted the cancel request, but the order still reads ${order.status ?? 'unknown'}. If niceshops has to approve the cancellation, it stays like that until they do. Check with order_get.`,
+  }
+}
+
+export const orderCancel = defineWriteTool({
+  name: 'order_cancel',
+  title: 'Cancel an order',
+  description:
+    'Cancels an order at the warehouse and releases its stock. Steve refuses once the warehouse has started on it. Cannot be undone, and the order number can never be used again. To change an order instead, use order_replace.',
+  destructive: true,
+  checkWith: 'order_get',
+  conflicts: CANCEL_CONFLICTS,
+  fields: { orderNumber: orderNumberField('The order number.') },
+  async plan(ctx, input) {
+    const { orderNumber } = input
+    const order = await requireOrder(ctx, orderNumber)
+    const row = orderRow(order)
+    if (isCanceled(order)) {
+      return noChange(orderNumber, [`Order ${orderNumber} is already canceled. Nothing to change.`], row)
+    }
+    const warnings: string[] = []
+    if (order.cancelable !== true) {
+      warnings.push(
+        'Steve reports this order as no longer cancelable, so it will most likely refuse (or open a cancellation request that niceshops must approve by hand).',
+      )
+    }
+    if ((order.delivery ?? []).length > 0) warnings.push('Part of this order has already shipped; a cancel cannot recall it.')
+    return {
+      target: orderNumber,
+      payload: { orderNumber },
+      summary: [
+        `Cancel order ${orderNumber} (status ${order.status ?? 'unknown'}, ${row.lines} line(s), ${row.units} units). Steve says it ${order.cancelable === true ? 'can still' : 'can no longer'} be canceled. This cannot be undone, and the number ${orderNumber} can never be used again.`,
+      ],
+      warnings,
+      details: compact({ ...row, cancelable: order.cancelable }),
+    }
+  },
+  async execute(ctx, write) {
+    const { orderNumber } = write.payload
+    let alreadyCanceled = false
+    try {
+      const result = await ctx.steve.api.POST('/order/{orderNumber}/cancel', {
+        params: { path: { orderNumber }, query: { shopCode: ctx.steve.shopCode } },
+      })
+      writeAnswer(result.data, ['orderNumber', 'status'])
+    } catch (err) {
+      if (!isAlreadyCanceled(err)) throw err
+      alreadyCanceled = true
+    }
+    const after = await readBackCanceled(ctx, orderNumber)
+    return compact({
+      canceled: true,
+      alreadyCanceled: alreadyCanceled || undefined,
+      orderNumber,
+      ...after,
+      message: alreadyCanceled ? `Steve reports this order as already canceled, so nothing more was needed. ${after.message}` : after.message,
+    })
+  },
+})
+
+/** <base>-2 to <base>-100 (as long as they fit), and which of them, and of `extra`, Steve has. */
+async function freeSuffix(ctx: ToolContext, base: string, extra: string[]) {
+  const candidates: string[] = []
+  for (let k = 2; k <= LAST_SUFFIX; k++) {
+    const candidate = `${base}-${k}`
+    if (candidate.length <= ORDER_NUMBER_MAX_LENGTH) candidates.push(candidate)
+  }
+  const taken = await takenNumbers(ctx, [...extra, ...candidates])
+  return { taken, free: candidates.find((c) => !taken.has(c)) }
+}
+
+/**
+ * The replacement number: <ref>-<suffix> when given, else the next free <ref>-2,
+ * -3, ... A number that already ends in -2 to -99 continues its base's series
+ * (X-2 is followed by X-3) when Steve has the base order.
+ */
+async function nextOrderNumber(ctx: ToolContext, original: string, suffix: string | undefined): Promise<string> {
+  if (suffix !== undefined) {
+    const candidate = `${original}-${suffix}`
+    if (candidate.length > ORDER_NUMBER_MAX_LENGTH) {
+      throw new ToolError('invalid_input', `${candidate} is longer than ${ORDER_NUMBER_MAX_LENGTH} characters. Use a shorter suffix.`)
+    }
+    if ((await takenNumbers(ctx, [candidate])).has(candidate)) {
+      throw new ToolError(
+        'preflight_failed',
+        `Steve already has an order "${candidate}" (a used or canceled number is burned). Choose another suffix, or leave it out for the next free number.`,
+      )
+    }
+    return candidate
+  }
+  const chain = /^(.+)-(\d{1,2})$/.exec(original)
+  if (chain !== null && Number(chain[2]) >= 2) {
+    const series = await freeSuffix(ctx, chain[1], [chain[1]])
+    if (series.taken.has(chain[1]) && series.free !== undefined) return series.free
+  }
+  const own = await freeSuffix(ctx, original, [])
+  if (own.free === undefined) {
+    throw new ToolError(
+      'preflight_failed',
+      `There is no free replacement number ${original}-2 to ${original}-${LAST_SUFFIX} within ${ORDER_NUMBER_MAX_LENGTH} characters. Give a suffix.`,
+    )
+  }
+  return own.free
+}
+
+const addressPatch = z
+  .object(Object.fromEntries(Object.entries(addressShape).map(([key, schema]) => [key, (schema as z.ZodType).optional()])))
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), 'Give at least one address field.')
+  .describe(
+    'Only the address fields that change; the rest is copied. A new street without a streetNumber drops the old house number.',
+  )
+
+function mergeAddress(base: AddressInput, patch: Partial<AddressInput>): AddressInput {
+  const merged = { ...base }
+  if (patch.street !== undefined) delete merged.streetNumber
+  // The parsed patch holds only the fields that were given.
+  return { ...merged, ...patch }
+}
+
+const replaceAddress = z.object(addressShape)
+
+interface ReplacePayload {
+  orderNumber: string
+  newOrderNumber: string
+  body: OrderBody
+  /** The order_create input that finishes the replacement by hand. */
+  finishWith: OrderInput
+}
+
+function incomplete(
+  ctx: ToolContext,
+  payload: ReplacePayload,
+  stage: 'cancel_check' | 'create',
+  message: string,
+  extra: Record<string, unknown> = {},
+): ToolError {
+  return new ToolError('replace_incomplete', message, {
+    details: {
+      stage,
+      canceledOrderNumber: payload.orderNumber,
+      newOrderNumber: payload.newOrderNumber,
+      ...extra,
+      finishWith: { tool: 'order_create', input: { env: ctx.env, orderNumber: payload.newOrderNumber, ...payload.finishWith } },
+    },
+  })
+}
+
+export const orderReplace = defineWriteTool({
+  name: 'order_replace',
+  title: 'Replace an order (cancel and re-create)',
+  description:
+    'Changes an order the only way Steve allows: the order is canceled and a new one is created under the next free number (<number>-2, -3, ... or your suffix) with your notes for niceshops. Give the order number, orderNotes and what changes (delivery address fields, items, delivery service); everything else is copied. The preview shows the new number and the changes in plain words. On confirm: cancel, wait until Steve shows it canceled with the stock released, create, read back. If the create fails after the cancel, the answer says so and gives the exact order_create input to finish by hand. Only for orders that have not shipped.',
+  destructive: true,
+  checkWith: 'order_get',
+  conflicts: CANCEL_CONFLICTS,
+  fields: {
+    orderNumber: orderNumberField('The order to replace.'),
+    orderNotes: orderNotesField.describe(
+      'Notes for the niceshops team on the new order (required), for example why it replaces the old one. Any note holds the order for a manual check before it ships.',
+    ),
+    deliveryAddress: addressPatch.optional(),
+    items: itemsField('All lines of the new order (replaces the old lines; prices are kept for products that stay).').optional(),
+    deliveryService: deliveryServiceField.optional(),
+    suffix: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,29}$/, 'Use letters, digits, dots, dashes or underscores (up to 30).')
+      .optional()
+      .describe('Suffix for the new number (<number>-<suffix>). Default: the next free -2, -3, ...'),
+  },
+  async plan(ctx, input) {
+    const old = input.orderNumber
+    const original = await requireOrder(ctx, old)
+    const status = original.status ?? 'unknown'
+    if (DEAD_STATUSES.has(status)) {
+      throw new ToolError(
+        'preflight_failed',
+        `Order ${old} is ${status}, so there is nothing to replace. To send the goods, create a new order with order_create.`,
+      )
+    }
+    if ((original.delivery ?? []).length > 0) {
+      throw new ToolError(
+        'preflight_failed',
+        `Part of order ${old} has already shipped, and a shipment cannot be undone. Replace is only for orders that have not left the warehouse.`,
+      )
+    }
+    if (original.cancelable !== true) {
+      throw new ToolError(
+        'preflight_failed',
+        `Steve reports order ${old} (status ${status}) as no longer cancelable, so it cannot be replaced. Contact niceshops support.`,
+      )
+    }
+    const copy = copyOrder(original, viennaToday())
+    const merged: OrderInput = { ...copy.input, orderNotes: input.orderNotes }
+    if (input.deliveryAddress !== undefined) {
+      merged.deliveryAddress = mergeAddress(copy.input.deliveryAddress, input.deliveryAddress as Partial<AddressInput>)
+    }
+    if (input.items !== undefined) {
+      const kept = new Map(copy.input.items.map((item) => [item.productNumber, item]))
+      merged.items = input.items.map((item) =>
+        compact({ ...item, title: item.title ?? kept.get(item.productNumber)?.title, price: item.price ?? kept.get(item.productNumber)?.price }) as ItemInput,
+      )
+    }
+    if (input.deliveryService !== undefined) merged.deliveryService = input.deliveryService
+    const address = replaceAddress.safeParse(merged.deliveryAddress)
+    if (!address.success) {
+      const fields = [...new Set(address.error.issues.map((issue) => String(issue.path[0])))]
+      throw new ToolError(
+        'preflight_failed',
+        `The delivery address of ${old} is not complete enough for a new order (${fields.join(', ')}). Give those fields in deliveryAddress.`,
+      )
+    }
+    if (merged.items.length === 0) {
+      throw new ToolError('preflight_failed', `Order ${old} has no lines left to copy. Give the items for the new order.`)
+    }
+    const local = checkLocally(merged)
+    const newOrderNumber = await nextOrderNumber(ctx, old, input.suffix)
+    const prepared = await prepareOrder(ctx, local)
+    const next = prepared.input
+    const changes = describeChanges(copy.input, next).map((line) => `- ${line}`)
+    if (input.deliveryService !== undefined) {
+      const picked = original.shipping?.deliveryService ?? undefined
+      changes.push(`- Delivery service: Steve picked ${picked === undefined ? '(none)' : `"${picked}"`} for ${old}; ${newOrderNumber} asks for "${input.deliveryService}".`)
+    }
+    return {
+      target: old,
+      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next } satisfies ReplacePayload,
+      summary: [
+        `Replace order ${old} (status ${status}) with the new order ${newOrderNumber}. On confirm: cancel ${old} (this cannot be undone, and ${old} can never be used again), wait until Steve shows it canceled with its stock released, then create ${newOrderNumber} and read it back.`,
+        changes.length === 0 ? `No changes against ${old}.` : `Changes against ${old}:`,
+        ...changes,
+        `Everything else is copied from ${old}: ship to ${shipTo(next.deliveryAddress)}, ${next.items.length} line(s), ${units(next.items)} units.`,
+        ...(copy.leftOut.length === 0 ? [] : [`Not copied: ${copy.leftOut.join('; ')}.`]),
+      ],
+      warnings: prepared.warnings,
+      details: compact({ ...orderDetails(newOrderNumber, next), replaces: old, status }),
+    }
+  },
+  async execute(ctx, write) {
+    const payload = write.payload
+    const { orderNumber: old, newOrderNumber, body } = payload
+    const step = (name: string, target: string, outcome: Parameters<typeof auditEntry>[3]['outcome'], err?: unknown, code?: string) =>
+      ctx.writeAudit(auditEntry(ctx, 'order_replace', write.confirmationId, { step: name, target, outcome, err, code }))
+
+    // Nothing has changed yet: the old order must still be there and the new number free.
+    const known = await takenNumbers(ctx, [old, newOrderNumber])
+    const current = known.get(old)
+    if (current === undefined) {
+      throw new ToolError('not_found', `Steve no longer lists order ${old}. Nothing was changed. Check with order_get.`)
+    }
+    if (known.has(newOrderNumber)) {
+      throw new ToolError(
+        'already_exists',
+        `Steve now has an order ${newOrderNumber}, so it cannot be the replacement. Nothing was changed. Run the preview again for a new number.`,
+      )
+    }
+
+    let alreadyCanceled = isCanceled(current)
+    if (!alreadyCanceled) {
+      try {
+        const result = await ctx.steve.api.POST('/order/{orderNumber}/cancel', {
+          params: { path: { orderNumber: old }, query: { shopCode: ctx.steve.shopCode } },
+        })
+        writeAnswer(result.data, ['orderNumber', 'status'])
+      } catch (err) {
+        if (!isAlreadyCanceled(err)) {
+          await step('cancel', old, outcomeOf(confirmError(err, { checkWith: 'order_get', conflicts: CANCEL_CONFLICTS }).code), err)
+          throw err
+        }
+        alreadyCanceled = true
+      }
+    }
+    await step('cancel', old, 'ok')
+
+    let checked: Order | undefined
+    let checks = 0
+    while (checks < CANCEL_CHECKS) {
+      if (checks > 0) await ctx.sleep(CANCEL_CHECK_DELAY_MS)
+      checks += 1
+      checked = await readOrder(ctx, old).catch(() => undefined)
+      if (checked !== undefined && isCanceled(checked) && reservationReleased(checked)) break
+    }
+    const done = checked !== undefined && isCanceled(checked) && reservationReleased(checked)
+    if (!done) {
+      await step('cancel_check', old, 'partial', undefined, 'replace_incomplete')
+      const seen =
+        checked === undefined
+          ? 'could not be read'
+          : isCanceled(checked)
+            ? 'reads canceled, but its lines still hold stock'
+            : `still reads ${checked.status ?? 'unknown'}`
+      throw incomplete(
+        ctx,
+        payload,
+        'cancel_check',
+        `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; once it shows canceled, create the new order with order_create and the input in details.finishWith. Never re-create under ${old}: a canceled number is burned.`,
+        { cancelChecks: checks },
+      )
+    }
+    await step('cancel_check', old, 'ok')
+
+    try {
+      const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber: newOrderNumber } }, body })
+      writeAnswer(result.data, ['orderNumber', 'status'])
+    } catch (err) {
+      const error = confirmError(err, { checkWith: 'order_get', conflicts: { ORDER_ALREADY_EXISTS } })
+      await step('create', newOrderNumber, outcomeOf(error.code), err, error.code)
+      const lead = `REPLACEMENT NOT FINISHED. Order ${old} is canceled (its number is burned), but`
+      const message =
+        error.code === 'steve_outcome_unknown'
+          ? `${lead} Steve did not confirm whether ${newOrderNumber} was created. Check with order_get ${newOrderNumber} first. Only if it does not exist, create it with order_create and the input in details.finishWith.`
+          : error.code === 'already_exists'
+            ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith and another orderNumber (never ${old}).`
+            : `${lead} Steve refused to create ${newOrderNumber}: ${toToolError(err).message} The customer has no live order now. Fix the cause and run order_create with the input in details.finishWith (preview, then confirm). Never re-create under ${old}.`
+      throw incomplete(ctx, payload, 'create', message, compact({ steveErrorCodes: steveErrorCodes(err) }))
+    }
+    await step('create', newOrderNumber, 'ok')
+
+    const created = await readBackCreated(ctx, newOrderNumber, body)
+    await step('read_back', newOrderNumber, created.verified ? 'ok' : 'failed')
+    return compact({
+      replaced: true,
+      canceledOrderNumber: old,
+      alreadyCanceled: alreadyCanceled || undefined,
+      newOrderNumber,
+      cancelChecks: checks,
+      stockReleased: true,
+      ...created,
+      message: `Order ${old} is canceled and its stock released; it is replaced by ${newOrderNumber}. ${created.message}`,
+    })
+  },
+})
+

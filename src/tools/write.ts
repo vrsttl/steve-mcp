@@ -14,7 +14,7 @@
 import { SteveTransientError, SteveValidationError } from '@vrsttl/steve-api-client'
 import { z } from 'zod'
 
-import type { WriteOutcome } from '../audit-log.js'
+import type { WriteAuditEntry, WriteOutcome } from '../audit-log.js'
 import { CONFIRMATION_TTL_MS } from '../confirmations.js'
 import { ToolError, steveErrorCodes, toToolError, type ToolErrorCode } from '../errors.js'
 import type { ToolAnnotations, ToolContext, ToolDefinition } from './define.js'
@@ -78,7 +78,15 @@ export interface WriteToolSpec<F extends z.ZodRawShape, P> {
   /** Steve 409 `errors[].code` values and how to answer them. */
   conflicts?: Record<string, ConflictAnswer>
   plan(ctx: ToolContext, input: z.output<z.ZodObject<F>>): Promise<WritePlan<P> | NoChange>
-  execute(ctx: ToolContext, write: { target: string; payload: P; context: Record<string, unknown> }): Promise<Record<string, unknown>>
+  execute(ctx: ToolContext, write: ConfirmedWrite<P>): Promise<Record<string, unknown>>
+}
+
+/** What a confirm hands to execute: the previewed write and the id it was confirmed with. */
+export interface ConfirmedWrite<P> {
+  target: string
+  payload: P
+  context: Record<string, unknown>
+  confirmationId: string
 }
 
 export function writeAnnotations(destructive: boolean): ToolAnnotations {
@@ -90,7 +98,8 @@ function notProcessed(err: SteveTransientError): boolean {
   return err.httpStatus === 429 || (err.httpStatus === 503 && err.retryAfterMs !== undefined)
 }
 
-function confirmError(err: unknown, spec: { checkWith: string; conflicts?: Record<string, ConflictAnswer> }): ToolError {
+/** The answer a write gives for a failure of its Steve call (conflicts mapped, unconfirmed writes flagged). */
+export function confirmError(err: unknown, spec: { checkWith: string; conflicts?: Record<string, ConflictAnswer> }): ToolError {
   if (err instanceof SteveValidationError && err.httpStatus === 409) {
     const codes = steveErrorCodes(err)
     const known = codes.find((code) => spec.conflicts?.[code] !== undefined)
@@ -112,13 +121,39 @@ function confirmError(err: unknown, spec: { checkWith: string; conflicts?: Recor
 
 const REJECTED_CODES = new Set<string>(['steve_rejected_request', 'already_exists', 'steve_conflict', 'not_found'])
 
-function outcomeOf(code: string): WriteOutcome {
+/** The audit outcome for a tool error code. */
+export function outcomeOf(code: string): WriteOutcome {
   if (code === 'steve_outcome_unknown') return 'outcome_unknown'
+  if (code === 'replace_incomplete') return 'partial'
   return REJECTED_CODES.has(code) ? 'rejected' : 'failed'
 }
 
 function httpStatusOf(err: unknown): number | undefined {
   return err instanceof SteveValidationError || err instanceof SteveTransientError ? err.httpStatus : undefined
+}
+
+/** One audit line: references, the outcome and, for a failed Steve call, its status and error codes. */
+export function auditEntry(
+  ctx: ToolContext,
+  tool: string,
+  confirmationId: string,
+  entry: { target: string; outcome: WriteOutcome; err?: unknown; code?: string; step?: string },
+): WriteAuditEntry {
+  const record: WriteAuditEntry = {
+    ts: new Date().toISOString(),
+    env: ctx.env,
+    tool,
+    target: entry.target,
+    confirmationId,
+    outcome: entry.outcome,
+  }
+  if (entry.step !== undefined) record.step = entry.step
+  if (entry.code !== undefined) record.errorCode = entry.code
+  const status = httpStatusOf(entry.err)
+  if (status !== undefined) record.httpStatus = status
+  const codes = steveErrorCodes(entry.err)
+  if (codes.length > 0) record.steveErrorCodes = codes
+  return record
 }
 
 export function defineWriteTool<F extends z.ZodRawShape, P>(spec: WriteToolSpec<F, P>): ToolDefinition {
@@ -165,22 +200,8 @@ export function defineWriteTool<F extends z.ZodRawShape, P>(spec: WriteToolSpec<
   }
 
   async function confirm(ctx: ToolContext, id: string, input: Record<string, unknown>) {
-    const audit = (entry: { target: string; outcome: WriteOutcome; err?: unknown; code?: string }) => {
-      const record: Parameters<ToolContext['writeAudit']>[0] = {
-        ts: new Date().toISOString(),
-        env: ctx.env,
-        tool: spec.name,
-        target: entry.target,
-        confirmationId: id,
-        outcome: entry.outcome,
-      }
-      if (entry.code !== undefined) record.errorCode = entry.code
-      const status = httpStatusOf(entry.err)
-      if (status !== undefined) record.httpStatus = status
-      const codes = steveErrorCodes(entry.err)
-      if (codes.length > 0) record.steveErrorCodes = codes
-      return ctx.writeAudit(record)
-    }
+    const audit = (entry: { target: string; outcome: WriteOutcome; err?: unknown; code?: string }) =>
+      ctx.writeAudit(auditEntry(ctx, spec.name, id, entry))
     const extra = fieldNames.filter((key) => input[key] !== undefined)
     if (extra.length > 0) {
       // Refused before the id is taken, so the corrected id-only call still works.
@@ -199,7 +220,12 @@ export function defineWriteTool<F extends z.ZodRawShape, P>(spec: WriteToolSpec<
     }
     let result: Record<string, unknown>
     try {
-      result = await spec.execute(ctx, { target: write.target, payload: write.payload as P, context: write.context })
+      result = await spec.execute(ctx, {
+        target: write.target,
+        payload: write.payload as P,
+        context: write.context,
+        confirmationId: id,
+      })
     } catch (err) {
       const error = confirmError(err, spec)
       await audit({ target: write.target, outcome: outcomeOf(error.code), err, code: error.code })

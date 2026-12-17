@@ -29,6 +29,7 @@ export type ToolErrorCode =
   | 'preflight_failed'
   | 'already_exists'
   | 'steve_conflict'
+  | 'replace_incomplete'
 
 export interface ToolErrorBody {
   code: ToolErrorCode
