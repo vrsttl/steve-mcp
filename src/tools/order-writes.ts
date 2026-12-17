@@ -101,32 +101,39 @@ function reservationReleased(order: Order): boolean {
 }
 
 /**
- * Product numbers with open units ('' for open lines without one): the lines a
- * canceled read-back must list. An unmatched open line fails closed.
+ * One entry per open line, its product number ('' for a line without one):
+ * the lines a canceled read-back must list. A line that cannot be matched
+ * fails closed.
  */
 function openProducts(order: Order): string[] {
-  return [...openUnits(order)].filter(([, units]) => units > 0).map(([productNumber]) => productNumber)
+  return openUnits(order).lines
 }
 
-/** Canceled with its stock released, and every line open at the preview still listed. */
+/** Canceled with its stock released, and each line open at the preview matched by its own listed line. */
 function releasedSince(order: Order, open: readonly string[]): boolean {
-  const listed = new Set((order.orderItems ?? []).map((item) => item.productNumber ?? ''))
-  return reservationReleased(order) && open.every((productNumber) => listed.has(productNumber))
+  const listed = new Map<string, number>()
+  for (const item of order.orderItems ?? []) listed.set(item.productNumber ?? '', (listed.get(item.productNumber ?? '') ?? 0) + 1)
+  const wanted = new Map<string, number>()
+  for (const productNumber of open) wanted.set(productNumber, (wanted.get(productNumber) ?? 0) + 1)
+  return reservationReleased(order) && [...wanted].every(([productNumber, lines]) => (listed.get(productNumber) ?? 0) >= lines)
 }
 
-/** Open units per product number ('' for lines without one). */
-function openUnits(order: Order): Map<string, number> {
+/** Open units per product number ('' for lines without one), and the key of each open line. */
+function openUnits(order: Order): { units: Map<string, number>; lines: string[] } {
   const units = new Map<string, number>()
+  const lines: string[] = []
   for (const item of order.orderItems ?? []) {
     const key = item.productNumber ?? ''
-    units.set(key, (units.get(key) ?? 0) + (item.count ?? 0) - (item.canceledCount ?? 0))
+    const open = (item.count ?? 0) - (item.canceledCount ?? 0)
+    units.set(key, (units.get(key) ?? 0) + open)
+    if (open > 0) lines.push(key)
   }
-  return units
+  return { units, lines }
 }
 
 /** The open units per product, as text, to see whether the lines changed between preview and confirm. */
 function openLines(order: Order): string {
-  return JSON.stringify([...openUnits(order)].sort(([a], [b]) => a.localeCompare(b)))
+  return JSON.stringify([...openUnits(order).units].sort(([a], [b]) => a.localeCompare(b)))
 }
 
 /** Something of the order shipped: a delivery, or a delivered unit on a line. */
