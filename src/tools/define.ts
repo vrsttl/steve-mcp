@@ -11,6 +11,7 @@ import type { WriteAuditSink } from '../audit-log.js'
 import type { BudgetTracker } from '../budget.js'
 import type { ConfirmationStore } from '../confirmations.js'
 import type { OrdersEstimate } from '../order-count.js'
+import type { OrderLocks } from '../order-lock.js'
 import type { Tenant } from '../tenant.js'
 
 /**
@@ -44,6 +45,10 @@ export interface ToolContext {
   confirmations: ConfirmationStore
   /** The local audit log of confirmed writes. */
   writeAudit: WriteAuditSink
+  /** Waits between read-backs (order_replace polls a cancel). */
+  sleep(ms: number): Promise<void>
+  /** Locks per order number, shared with other steve-mcp processes on this computer. */
+  locks: OrderLocks
 }
 
 /** MCP tool annotations (hints for clients, not enforcement). */

@@ -160,6 +160,18 @@
     {
       "name": "inbound_tracking_url_add",
       "description": "Add a tracking link to an incoming delivery"
+    },
+    {
+      "name": "order_create",
+      "description": "Create an order"
+    },
+    {
+      "name": "order_cancel",
+      "description": "Cancel an order"
+    },
+    {
+      "name": "order_replace",
+      "description": "Replace an order (cancel and re-create)"
     }
   ],
   "compatibility": {

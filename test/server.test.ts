@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -155,6 +155,11 @@ describe('buildDeps', () => {
       expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ tool: 't', outcome: 'ok' })
       const saved = deps.confirmations!.save({ tool: 't', env: 'sandbox', target: 'p-1', payload: {}, context: {} })
       expect(deps.confirmations!.take(saved.id, 't', 'sandbox').id).toBe(saved.id)
+      // Order locks live next to the audit log.
+      const release = await deps.locks!.acquire('order:sandbox:SBSHOP:A-1')
+      expect(readdirSync(join(dir, 'locks'))).toHaveLength(1)
+      await release!()
+      expect(readdirSync(join(dir, 'locks'))).toEqual([])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

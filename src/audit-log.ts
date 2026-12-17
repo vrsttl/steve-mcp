@@ -14,15 +14,17 @@ import type { SteveEnv } from '@vrsttl/steve-api-client'
 
 import { errorKind } from './logger.js'
 
-export type WriteOutcome = 'ok' | 'rejected' | 'outcome_unknown' | 'failed' | 'confirmation_invalid'
+export type WriteOutcome = 'ok' | 'rejected' | 'outcome_unknown' | 'failed' | 'partial' | 'confirmation_invalid'
 
 export interface WriteAuditEntry {
   ts: string
   env: SteveEnv
   tool: string
-  /** Product number, inbound delivery number or draft id; "(unknown)" when the confirmation was not found. */
+  /** Product number, inbound delivery number, draft id or order number; "(unknown)" when the confirmation was not found. */
   target: string
   confirmationId: string
+  /** For a write of several Steve calls (order_replace): which step this line is about. */
+  step?: string
   outcome: WriteOutcome
   /** Our error code when the write did not go through. */
   errorCode?: string

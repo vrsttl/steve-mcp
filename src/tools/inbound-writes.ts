@@ -12,7 +12,7 @@ import { defineWriteTool, noChange, type ConflictAnswer } from './write.js'
  * The answer to an accepted write, when it carries at least one of `keys`. An empty answer
  * throws steve_unexpected_response, which the confirm step reports as outcome unknown.
  */
-function writeAnswer<T extends object>(data: T | undefined, keys: readonly (keyof T)[]): T {
+export function writeAnswer<T extends object>(data: T | undefined, keys: readonly (keyof T)[]): T {
   const answer = requireData(data)
   if (keys.some((key) => answer[key] != null)) return answer
   throw new ToolError('steve_unexpected_response', 'Steve accepted the request but sent no usable answer.')
@@ -24,8 +24,11 @@ function inboundReferenceField() {
 }
 
 /** Today's date (YYYY-MM-DD) in Austria, where the warehouse is. */
-function viennaToday(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(new Date())
+export function viennaToday(): string {
+  // Built from parts with en-US (present in small-icu builds), not from a locale's date pattern.
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value
+  return `${part('year')}-${part('month')}-${part('day')}`
 }
 
 /** Query parameter names whose values look like secrets. */

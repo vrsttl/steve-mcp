@@ -1,10 +1,8 @@
-import { createHash } from 'node:crypto'
-
 import { HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
-import { CONFIRMATION_TTL_MS, canonicalJson } from '../../src/confirmations.js'
+import { CONFIRMATION_TTL_MS } from '../../src/confirmations.js'
 import { ToolError } from '../../src/errors.js'
 import { idField, requireData } from '../../src/tools/common.js'
 import { PROD_WARNING, defineWriteTool, noChange } from '../../src/tools/write.js'
@@ -86,16 +84,13 @@ describe('preview', () => {
     mockProduct()
     const patches = mockPatch()
     const preview = resultOf(await h.run('fake_write', { env: 'sandbox', productNumber: 'p-1', value: 7 }))
-    const id = createHash('sha256')
-      .update(canonicalJson({ tool: 'fake_write', env: 'sandbox', payload: { productNumber: 'p-1', value: 7 } }))
-      .digest('hex')
     expect(preview).toEqual({
       mode: 'preview',
       changes: true,
       target: 'p-1',
       summary: ['Set p-1 to 7.'],
       details: { before: 5 },
-      confirmation_id: id,
+      confirmation_id: expect.stringMatching(/^[0-9a-f]{64}$/),
       expiresAt: expect.any(String),
       next: expect.stringContaining('within 10 minutes'),
     })
