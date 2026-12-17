@@ -256,6 +256,7 @@ describe('order_create', () => {
       { ...createInput, orderNumber: 'A/B' },
       { ...createInput, orderNumber: 'X'.repeat(55) },
       { ...createInput, items: [createInput.items[0], createInput.items[0]] },
+      { ...createInput, invoiceAddress: { street: 'R'.repeat(36), zipCode: '1010', city: 'Wien', countryCode: 'AT' } },
     ]
     for (const input of bad) {
       expect(errorOf(await h.run('order_create', input)).code, JSON.stringify(input).slice(0, 80)).toBe('invalid_input')
@@ -426,6 +427,10 @@ describe('order_cancel', () => {
         { verified: false, stockReleased: false, message: expect.stringContaining('still shows stock on its lines') },
       ],
       [{ orderNumber: 'ORD-100', status: 'canceled' }, { verified: true, stockReleased: true }],
+      [
+        { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'a', count: 1 }] },
+        { verified: false, stockReleased: false },
+      ],
       [
         { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'a', canceledCount: 0 }] },
         { verified: true, stockReleased: true },
@@ -714,7 +719,7 @@ describe('order_replace confirm', () => {
         details: { stage: 'cancel_check', canceledOrderNumber: 'ORD-100', newOrderNumber: 'ORD-100-2', cancelChecks: CANCEL_CHECKS, finishWith },
       })
       expect(error.message).toBe(
-        `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; once it shows canceled, create the new order with order_create and the input in details.finishWith. Never re-create under ORD-100: a canceled number is burned.`,
+        `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ORD-100: a canceled number is burned.`,
       )
       expect(created).toHaveLength(0)
       expect(h.sleeps).toHaveLength(CANCEL_CHECKS - 1)
@@ -782,23 +787,79 @@ describe('order_replace confirm', () => {
     expect(again.h.audit[0]).toMatchObject({ step: 'cancel', outcome: 'outcome_unknown' })
   })
 
-  it('goes on when Steve already shows the order canceled', async () => {
+  it('creates nothing when someone else canceled the order after the preview', async () => {
     const { h, book, preview } = await previewed()
-    const canceled = cancels(() => json(conflict('ORDER_ALREADY_CANCELED'), 409))
-    posts(() => json(replacementOrder, 201))
-    expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({ replaced: true, alreadyCanceled: true })
-    expect(canceled).toHaveLength(1)
+    const canceled = cancels()
+    const created = posts()
     book.orders.set('ORD-100', canceledLiveOrder)
-    const second = writeHarness()
-    const fresh = orderBook({ 'ORD-100': liveOrder })
+    expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+      code: 'steve_conflict',
+      message:
+        'Order ORD-100 was canceled after the preview (perhaps by another replacement). Nothing was changed. Look for a replacement with order_list before you create one with order_create.',
+    })
+    expect(canceled).toHaveLength(0)
+    const again = await previewed()
+    cancels(() => json(conflict('ORDER_ALREADY_CANCELED'), 409))
+    const error = errorOf(await again.h.run('order_replace', confirmOf(again.preview)))
+    expect(error).toMatchObject({
+      code: 'steve_conflict',
+      message:
+        'Steve reports order ORD-100 as already canceled by someone else just now, so the new order ORD-100-2 was NOT created. Look for a replacement with order_list before you create one with order_create.',
+      details: { steveErrorCodes: ['ORDER_ALREADY_CANCELED'] },
+    })
+    expect(created).toHaveLength(0)
+    expect(again.h.audit.map((e) => [e.step, e.outcome])).toEqual([
+      ['cancel', 'rejected'],
+      [undefined, 'rejected'],
+    ])
+  })
+
+  it('creates nothing when part of the order shipped after the preview', async () => {
+    const { h, book, preview } = await previewed()
+    const canceled = cancels()
+    book.orders.set('ORD-100', { ...liveOrder, delivery: [{ number: 'D-1', status: 'delivered' }] })
+    expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+      code: 'steve_conflict',
+      message: 'Part of order ORD-100 shipped after the preview. Nothing was changed. A full copy would send shipped goods twice: check with order_get.',
+    })
+    expect(canceled).toHaveLength(0)
+    for (const shipped of [
+      { ...canceledLiveOrder, orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 2, deliveredCount: 1 }] },
+      { ...canceledLiveOrder, delivery: [{ number: 'D-2' }] },
+    ]) {
+      const again = await previewed()
+      cancels()
+      const created = posts()
+      again.book.reads('ORD-100', shipped)
+      const error = errorOf(await again.h.run('order_replace', confirmOf(again.preview)))
+      expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel_check', cancelChecks: 1, finishWith } })
+      expect(error.message).toBe(
+        'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled, but part of it had shipped, so the new order ORD-100-2 was NOT created: a full copy would send shipped goods twice. Check what shipped with order_get, then create what is still missing with order_create (details.finishWith is the full copy; reduce it first). Never re-create under ORD-100.',
+      )
+      expect(created).toHaveLength(0)
+      expect(again.h.audit.map((e) => [e.step, e.outcome])).toEqual([
+        ['cancel', 'ok'],
+        ['cancel_check', 'partial'],
+        [undefined, 'partial'],
+      ])
+    }
+  })
+
+  it('runs one replacement of an order at a time in this app', async () => {
+    const h = writeHarness()
+    const book = orderBook({ 'ORD-100': liveOrder })
     catalog()
-    const preview2 = resultOf(await second.run('order_replace', replaceInput))
-    fresh.orders.set('ORD-100', canceledLiveOrder)
-    fresh.reads('ORD-100-2', replacementOrder)
-    const notCalled = cancels()
-    posts(() => json(replacementOrder, 201))
-    expect(resultOf(await second.run('order_replace', confirmOf(preview2)))).toMatchObject({ replaced: true, alreadyCanceled: true })
-    expect(notCalled).toHaveLength(0)
+    const first = resultOf(await h.run('order_replace', { ...replaceInput, suffix: 'A' }))
+    const second = resultOf(await h.run('order_replace', { ...replaceInput, suffix: 'B' }))
+    book.reads('ORD-100', canceledLiveOrder)
+    cancels()
+    posts((number) => json({ ...replacementOrder, orderNumber: number }, 201))
+    const outcomes = await Promise.all([h.run('order_replace', confirmOf(first)), h.run('order_replace', confirmOf(second))])
+    expect(outcomes.filter((o) => o.ok)).toHaveLength(1)
+    expect(errorOf(outcomes.find((o) => !o.ok)!)).toMatchObject({
+      code: 'steve_conflict',
+      message: 'Another replacement of order ORD-100 is running in this app. Nothing was changed by this one.',
+    })
   })
 
   it('changes nothing when the order is gone or the new number got taken', async () => {

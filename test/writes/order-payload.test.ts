@@ -71,6 +71,23 @@ describe('describeChanges', () => {
   it('names nothing when nothing changes', () => {
     expect(describeChanges(replacementInput, replacementInput)).toEqual([])
   })
+
+  it('names a changed price or title of a line that stays', () => {
+    const price = { value: 2, currencyCode: 'EUR', type: 'gross' as const, vat: 10 }
+    const before = { deliveryAddress: address, items: [{ productNumber: 'p', count: 1, title: 'Old', price }, { productNumber: 'q', count: 1, price }] }
+    const after = {
+      deliveryAddress: address,
+      items: [
+        { productNumber: 'p', count: 1, title: 'New', price: { ...price, value: 2.5 } },
+        { productNumber: 'q', count: 1 },
+      ],
+    }
+    expect(describeChanges(before, after)).toEqual([
+      'Items: p price 2 EUR gross (VAT 10%) -> 2.5 EUR gross (VAT 10%)',
+      'Items: p title "Old" -> "New"',
+      'Items: q price 2 EUR gross (VAT 10%) -> (none)',
+    ])
+  })
 })
 
 describe('realSleep', () => {
