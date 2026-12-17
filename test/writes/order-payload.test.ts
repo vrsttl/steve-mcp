@@ -106,6 +106,14 @@ describe('describeChanges', () => {
   })
 })
 
+describe('describeChanges of repeated lines', () => {
+  it('compares the total units of a product that had several lines', () => {
+    const before = { deliveryAddress: address, items: [{ productNumber: 'p', count: 2 }, { productNumber: 'p', count: 3 }] }
+    expect(describeChanges(before, { deliveryAddress: address, items: [{ productNumber: 'p', count: 5 }] })).toEqual([])
+    expect(describeChanges(before, { deliveryAddress: address, items: [{ productNumber: 'p', count: 4 }] })).toEqual(['Items: p 5 -> 4'])
+  })
+})
+
 describe('viennaToday', () => {
   it('gives the date in Vienna as YYYY-MM-DD', () => {
     vi.useFakeTimers({ toFake: ['Date'] })

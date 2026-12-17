@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, readdir, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -6,8 +6,24 @@ import { describe, expect, it } from 'vitest'
 
 import { LOCK_TTL_MS, createFileLocks, createMemoryLocks } from '../../src/order-lock.js'
 
+/** A process id no system hands out (above every pid_max), so it is never running. */
+const GONE_PID = 2_147_483_646
+
 async function lockDir(): Promise<string> {
   return join(await mkdtemp(join(tmpdir(), 'steve-mcp-lock-')), 'locks')
+}
+
+/** Take `key` once to learn its file, then free it; returns the file's path. */
+async function lockPath(dir: string, key: string): Promise<string> {
+  const release = await createFileLocks(dir).acquire(key)
+  const [file] = (await readdir(dir)).filter((name) => name.endsWith('.lock'))
+  await release!()
+  return join(dir, file)
+}
+
+async function setOwner(path: string, pid: number): Promise<void> {
+  const body = JSON.parse(await readFile(path, 'utf8'))
+  await writeFile(path, JSON.stringify({ ...body, pid }))
 }
 
 describe('createFileLocks', () => {
@@ -30,60 +46,81 @@ describe('createFileLocks', () => {
     expect(await locks.acquire('order:sandbox:SHOP:A-1')).toBeTypeOf('function')
   })
 
-  it('takes over a lock older than the time to live, and never deletes a lock that is no longer its own', async () => {
+  it('never takes over a lock whose process is still running, however old', async () => {
     const dir = await lockDir()
-    const stale = createFileLocks(dir)
-    const old = await stale.acquire('k')
+    const held = await createFileLocks(dir).acquire('k')
     const [file] = await readdir(dir)
-    const past = new Date(Date.now() - LOCK_TTL_MS - 60_000)
+    const past = new Date(Date.now() - 10 * LOCK_TTL_MS)
     await utimes(join(dir, file), past, past)
+    expect(await createFileLocks(dir).acquire('k')).toBeUndefined()
+    await held!()
+  })
+
+  it('takes over a lock whose process is gone, and a late release leaves the new lock alone', async () => {
+    const dir = await lockDir()
+    const old = await createFileLocks(dir).acquire('k')
+    const [file] = await readdir(dir)
+    await setOwner(join(dir, file), GONE_PID)
     const fresh = await createFileLocks(dir).acquire('k')
     expect(fresh).toBeTypeOf('function')
-    // The crashed holder comes back late: its release leaves the new lock alone.
+    expect(JSON.parse(await readFile(join(dir, file), 'utf8')).pid).toBe(process.pid)
     await old!()
     expect(await readdir(dir)).toEqual([file])
-    expect(await createFileLocks(dir).acquire('k')).toBeUndefined()
     await fresh!()
     expect(await readdir(dir)).toEqual([])
   })
 
-  it('uses the given clock and time to live', async () => {
+  it('waits the time to live before taking over a lock file it cannot read', async () => {
     const dir = await lockDir()
+    const path = await lockPath(dir, 'k')
+    await writeFile(path, 'half written')
     let now = Date.now()
     const locks = createFileLocks(dir, { ttlMs: 1000, now: () => now })
-    expect(await locks.acquire('k')).toBeTypeOf('function')
     expect(await locks.acquire('k')).toBeUndefined()
     now += 5000
     expect(await locks.acquire('k')).toBeTypeOf('function')
+    expect(LOCK_TTL_MS).toBe(10 * 60 * 1000)
   })
 
-  it('takes over a lock file it cannot read the age of', async () => {
+  it('takes over a lock file that is gone by the time it looks', async () => {
     const dir = await lockDir()
-    const locks = createFileLocks(dir)
-    const release = await locks.acquire('k')
-    const [file] = await readdir(dir)
-    await release!()
-    // A dangling link: creating the file fails, reading its age fails too.
-    await symlink(join(dir, 'gone'), join(dir, file))
-    expect(await locks.acquire('k')).toBeTypeOf('function')
+    const path = await lockPath(dir, 'k')
+    // A dangling link: the exclusive create fails, reading it fails too.
+    await symlink(join(dir, 'gone'), path)
+    expect(await createFileLocks(dir).acquire('k')).toBeTypeOf('function')
   })
 
-  it('passes on any other file error', async () => {
+  it('takes over one at a time: a running takeover makes the others wait, a dead one is cleared', async () => {
     const dir = await lockDir()
-    await createFileLocks(dir).acquire('first')
-    await chmod(dir, 0o500)
-    try {
-      await expect(createFileLocks(dir).acquire('second')).rejects.toMatchObject({ code: 'EACCES' })
-    } finally {
-      await chmod(dir, 0o700)
-    }
+    const path = await lockPath(dir, 'k')
+    await writeFile(path, JSON.stringify({ key: 'k', pid: GONE_PID, token: 'dead' }))
+    await writeFile(`${path}.takeover`, JSON.stringify({ key: 'k', pid: process.pid, token: 'busy' }))
+    expect(await createFileLocks(dir).acquire('k')).toBeUndefined()
+    expect(await readdir(dir)).toHaveLength(2)
+    await setOwner(`${path}.takeover`, GONE_PID)
+    expect(await createFileLocks(dir).acquire('k')).toBeUndefined()
+    expect(await readdir(dir)).toHaveLength(1)
+    expect(await createFileLocks(dir).acquire('k')).toBeTypeOf('function')
+    expect(await readdir(dir)).toHaveLength(1)
+  })
+
+  it('looks again inside the takeover and backs off when the lock is no longer stale', async () => {
+    const dir = await lockDir()
+    const path = await lockPath(dir, 'k')
+    await writeFile(path, 'half written')
+    const start = Date.now()
+    // since, the first look (stale), the look inside the takeover (fresh again).
+    const clock = [start, start + 2 * LOCK_TTL_MS, start]
+    const locks = createFileLocks(dir, { now: () => clock.shift() ?? start })
+    expect(await locks.acquire('k')).toBeUndefined()
+    expect(await readFile(path, 'utf8')).toBe('half written')
+    expect(await readdir(dir)).toHaveLength(1)
+  })
+
+  it('passes on a folder it cannot create', async () => {
     const notADir = join(await mkdtemp(join(tmpdir(), 'steve-mcp-lock-')), 'file')
     await writeFile(notADir, '')
     await expect(createFileLocks(notADir).acquire('k')).rejects.toThrow()
-  })
-
-  it('takes a lock to be left behind after 10 minutes', () => {
-    expect(LOCK_TTL_MS).toBe(10 * 60 * 1000)
   })
 })
 
