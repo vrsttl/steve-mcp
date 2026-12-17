@@ -71,15 +71,10 @@ jobs:
           npm view steve-mcp versions --json --registry=https://registry.npmjs.org/ > "$RUNNER_TEMP/npm-versions.json"
           node scripts/check-release-version.mjs "$TAG" --npm-versions "$RUNNER_TEMP/npm-versions.json"
 
-      # Built before publishing, so a broken bundle stops the release before npm has it.
+      # Built and kept before publishing, so a broken bundle or a failed upload stops
+      # the release before npm has the version.
       - name: Build and validate the Claude Desktop bundle
         run: pnpm bundle
-
-      # Unscoped package: the repo .npmrc only maps @vrsttl to GitHub Packages, and
-      # publishConfig plus --registry pin registry.npmjs.org. npm authenticates with
-      # the OIDC token and adds a provenance attestation when the repository is public.
-      - name: Publish to npm
-        run: npm publish --access public --registry=https://registry.npmjs.org/
 
       - name: Keep the bundle for the release job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -87,6 +82,12 @@ jobs:
           name: steve-mcp-mcpb
           path: steve-mcp.mcpb
           if-no-files-found: error
+
+      # Unscoped package: the repo .npmrc only maps @vrsttl to GitHub Packages, and
+      # publishConfig plus --registry pin registry.npmjs.org. npm authenticates with
+      # the OIDC token and adds a provenance attestation when the repository is public.
+      - name: Publish to npm
+        run: npm publish --access public --registry=https://registry.npmjs.org/
 
   # A separate job: if the upload fails after npm has the version, "Re-run failed
   # jobs" retries only this job, without hitting the already-on-npm guard.
