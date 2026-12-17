@@ -386,12 +386,24 @@ describe('inbound_tracking_url_add', () => {
     const h = writeHarness()
     steveRoute('get', '/inbound-delivery/:inboundDeliveryNumber', () => json(deliveryWithSecretLink))
     const preview = resultOf(await h.run('inbound_tracking_url_add', input))
-    expect(preview.details.existingTrackingUrls).toEqual(['https://track.example/a', 'not a url'])
-    expect(JSON.stringify(preview)).not.toContain('hunter2')
-    const same = resultOf(
-      await h.run('inbound_tracking_url_add', { ...input, trackingUrl: 'https://track.example/b' }),
+    const shown = ['https://track.example/a', 'not a url', 'https://track.example/c?id=42&access_token=REDACTED&Api-Key=REDACTED']
+    expect(preview.details.existingTrackingUrls).toEqual(shown)
+    expect(JSON.stringify(preview)).not.toMatch(/hunter/)
+    const tokenLink = 'https://track.example/b?ref=9&token=hunter5'
+    const withToken = await h.run('inbound_tracking_url_add', { ...input, trackingUrl: tokenLink })
+    expect(resultOf(withToken).summary[0]).toContain('https://track.example/b?ref=9&token=REDACTED')
+    expect(JSON.stringify(resultOf(withToken))).not.toMatch(/hunter/)
+    expect(h.confirmations.take(resultOf(withToken).confirmation_id, 'inbound_tracking_url_add', 'sandbox').payload).toMatchObject({
+      trackingUrl: tokenLink,
+    })
+    const again = resultOf(
+      await h.run('inbound_tracking_url_add', {
+        ...input,
+        trackingUrl: 'https://track.example/c?id=42&access_token=hunter3&Api-Key=hunter4',
+      }),
     )
-    expect(same.details.existingTrackingUrls).toEqual(['https://track.example/a', 'not a url'])
+    expect(again).toMatchObject({ changes: false, details: { trackingUrls: shown } })
+    expect(JSON.stringify(again)).not.toMatch(/hunter/)
   })
 
   it('accepts the long references delivery creation accepts', async () => {
