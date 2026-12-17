@@ -9,6 +9,7 @@ import { createFileLocks } from '../../src/order-lock.js'
 import { CANCEL_CHECKS, CANCEL_CHECK_DELAY_MS } from '../../src/tools/order-writes.js'
 import {
   bareOrder,
+  canceledAllLinesHoldingStock,
   canceledHoldingStock,
   canceledLiveOrder,
   conflict,
@@ -961,6 +962,7 @@ describe('order_replace confirm', () => {
       [liveOrder, 'still reads processing'],
       [{ orderNumber: 'ORD-100' }, 'still reads unknown'],
       [canceledHoldingStock, 'reads canceled, but its lines still hold stock'],
+      [canceledAllLinesHoldingStock, 'reads canceled, but its lines still hold stock'],
       [json({}, 500), 'could not be read'],
     ] as const) {
       const { h, book, preview } = await previewed()

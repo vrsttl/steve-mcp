@@ -157,6 +157,12 @@ export const canceledHoldingStock = {
   orderItems: [{ productNumber: 'bundle-1', count: 1, canceledCount: null }, { productNumber: 'flour-1kg', count: 3, canceledCount: 1 }],
 }
 
+/** Canceled with every original line listed at its count, but flour-1kg still holds 2 units. */
+export const canceledAllLinesHoldingStock = {
+  ...canceledLiveOrder,
+  orderItems: canceledLiveOrder.orderItems.map((item) => (item.productNumber === 'flour-1kg' ? { ...item, canceledCount: 1 } : item)),
+}
+
 /** A replacement as Steve answers after the create. */
 export const replacementOrder = {
   orderNumber: 'ORD-100-2',

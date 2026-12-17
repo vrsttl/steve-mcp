@@ -111,4 +111,13 @@ describe('createMemoryLocks', () => {
     await release!()
     expect(await locks.acquire('k')).toBeTypeOf('function')
   })
+
+  it('ignores a repeated release once the key was taken again', async () => {
+    const locks = createMemoryLocks()
+    const first = await locks.acquire('k')
+    await first!()
+    expect(await locks.acquire('k')).toBeTypeOf('function')
+    await first!()
+    expect(await locks.acquire('k')).toBeUndefined()
+  })
 })
