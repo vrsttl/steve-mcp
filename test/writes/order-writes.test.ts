@@ -502,7 +502,7 @@ describe('order_replace preview', () => {
         '- Delivery address, postal code: "4220" -> "4080"',
         '- Order notes: "Old note" -> "Postal code corrected, replaces ORD-100."',
         'Everything else is copied from ORD-100: ship to Wien, AT, 2 line(s), 3 units.',
-        'Not copied: the "sticker" line (Steve adds it to every order by itself).',
+        'Not copied: the "sticker" line (Steve adds it to every order by itself); the delivery cost "Incomplete price" (its price is incomplete).',
       ],
       details: {
         orderNumber: 'ORD-100-2',
@@ -828,7 +828,7 @@ describe('order_replace confirm', () => {
     const error = errorOf(await h.run('order_replace', confirmOf(preview)))
     expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel', finishWith } })
     expect(error.message).toBe(
-      'REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ORD-100, so the new order ORD-100-2 was NOT created. Check ORD-100 with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list, and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
+      'REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ORD-100, so the new order ORD-100-2 was NOT created. Check ORD-100 with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list, and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
     )
     expect(created).toHaveLength(0)
     expect(h.audit.map((e) => [e.step, e.outcome])).toEqual([
@@ -902,8 +902,24 @@ describe('order_replace confirm', () => {
     const { h, book, preview } = await previewed()
     cancels()
     posts(() => json(replacementOrder, 201))
-    book.reads('ORD-100', { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }] })
+    book.reads('ORD-100', {
+      orderNumber: 'ORD-100',
+      status: 'canceled',
+      orderItems: ['flour-1kg', 'tomato-400', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 })),
+    })
     expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({ replaced: true, cancelChecks: 1 })
+  })
+
+  it('does not take a canceled read-back that leaves out an open line as released', async () => {
+    const { h, book, preview } = await previewed()
+    cancels()
+    const created = posts()
+    book.reads('ORD-100', { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }] })
+    expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+      code: 'replace_incomplete',
+      details: { stage: 'cancel_check', cancelChecks: 5 },
+    })
+    expect(created).toHaveLength(0)
   })
 
   it('does not take a canceled read-back without lines as released', async () => {

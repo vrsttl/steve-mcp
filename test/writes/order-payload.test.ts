@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { buildOrderBody, copyOrder, describeChanges, normalizeAddress } from '../../src/tools/order-payload.js'
+import { viennaToday } from '../../src/tools/inbound-writes.js'
 import { realSleep } from '../../src/tools/registry.js'
 import { address, bareOrder, liveOrder, replacementInput } from '../fixtures/order-writes.fixture.js'
 
@@ -45,7 +46,7 @@ describe('copyOrder', () => {
   it('copies what is still ordered and says what it leaves out', () => {
     expect(copyOrder(liveOrder, '2026-12-17')).toEqual({
       input: { ...replacementInput, orderNotes: 'Old note', deliveryAddress: { ...replacementInput.deliveryAddress, zipCode: '4220' } },
-      leftOut: ['the "sticker" line (Steve adds it to every order by itself)'],
+      leftOut: ['the "sticker" line (Steve adds it to every order by itself)', 'the delivery cost "Incomplete price" (its price is incomplete)'],
     })
   })
 
@@ -54,14 +55,14 @@ describe('copyOrder', () => {
       ...bareOrder,
       desiredShippingDate: '2026-12-01',
       amazonVendorOrderId: 'AMZ-1',
-      deliveryCosts: 'not a list',
+      deliveryCosts: [{ value: 1 }],
       options: null,
       customer: { ...bareOrder.customer, gender: 'other', invoiceAddress: { zipCode: '1' } },
       orderItems: [{ productNumber: 'flour-1kg', count: 2, price: { value: 1, vat: 10, currencyCode: 'EUR', type: 'list' } }, { productNumber: 'x', canceledCount: 0 }],
     }
     expect(copyOrder(order, '2026-12-17')).toEqual({
       input: { deliveryAddress: bareOrder.customer.deliveryAddress, items: [{ productNumber: 'flour-1kg', count: 2 }] },
-      leftOut: ['the desired shipping date 2026-12-01 (it is in the past)', 'the Amazon order references'],
+      leftOut: ['the desired shipping date 2026-12-01 (it is in the past)', 'the delivery cost without a title (its price is incomplete)', 'the Amazon order references'],
     })
     expect(copyOrder({ orderNumber: 'E' }, '2026-12-17')).toEqual({ input: { deliveryAddress: {}, items: [] }, leftOut: [] })
   })
@@ -87,6 +88,18 @@ describe('describeChanges', () => {
       'Items: p title "Old" -> "New"',
       'Items: q price 2 EUR gross (VAT 10%) -> (none)',
     ])
+  })
+})
+
+describe('viennaToday', () => {
+  it('gives the date in Vienna as YYYY-MM-DD', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-31T23:30:00Z'))
+    try {
+      expect(viennaToday()).toBe('2027-01-01')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
