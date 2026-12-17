@@ -1,11 +1,12 @@
 /**
  * Preview and confirm for write tools. A preview stores the exact payload it
- * checked under a confirmation id (SHA-256 of tool, environment and the
- * canonical payload) for 10 minutes; a confirm runs that stored payload once.
- * Kept in memory only: a restart forgets every pending confirmation.
+ * checked under a fresh random confirmation id (32 random bytes, hex) for 10
+ * minutes; a confirm runs that stored payload once. Previewing the same change
+ * again gives a new id; a used id stays refused. Kept in memory only: a
+ * restart forgets every pending confirmation.
  */
 
-import { createHash } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
 
@@ -31,33 +32,15 @@ export interface PendingWrite {
 export type NewPendingWrite = Omit<PendingWrite, 'id' | 'expiresAt'>
 
 export interface ConfirmationStore {
-  /** Store a preview; a new preview of the same payload starts a fresh 10 minutes. */
+  /** Store a preview under a new random id, valid 10 minutes. */
   save(write: NewPendingWrite): PendingWrite
   /** Hand out a stored write once; anything else throws `confirmation_invalid`. */
   take(id: string, tool: string, env: SteveEnv): PendingWrite
 }
 
-function sorted(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sorted)
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>
-    return Object.fromEntries(
-      Object.keys(record)
-        .sort()
-        .filter((key) => record[key] !== undefined)
-        .map((key) => [key, sorted(record[key])]),
-    )
-  }
-  return value
-}
-
-/** JSON with object keys sorted at every level, so equal payloads give equal text. */
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(sorted(value))
-}
-
-export function confirmationId(tool: string, env: SteveEnv, payload: unknown): string {
-  return createHash('sha256').update(canonicalJson({ tool, env, payload })).digest('hex')
+/** A new one-time confirmation id: 64 hex characters. */
+function newConfirmationId(): string {
+  return randomBytes(32).toString('hex')
 }
 
 const AGAIN = 'Run the preview again to get a new confirmation_id.'
@@ -76,7 +59,7 @@ export function createConfirmationStore(now: () => number = Date.now): Confirmat
       prune(at)
       const stored: PendingWrite = {
         ...write,
-        id: confirmationId(write.tool, write.env, write.payload),
+        id: newConfirmationId(),
         expiresAt: at + CONFIRMATION_TTL_MS,
       }
       entries.set(stored.id, { write: stored, used: false })
