@@ -906,7 +906,7 @@ describe('order_replace confirm', () => {
       orderNumber: 'ORD-100',
       status: 'canceled',
       orderItems: [
-        ...['flour-1kg', 'tomato-400', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 })),
+        ...['flour-1kg', 'tomato-400', 'oil-500', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 })),
         { title: 'line without a number', count: 1, canceledCount: 1 },
       ],
     })
@@ -914,7 +914,7 @@ describe('order_replace confirm', () => {
   })
 
   it('does not take a canceled read-back that leaves out an open line as released', async () => {
-    const numbered = ['flour-1kg', 'tomato-400', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 }))
+    const numbered = ['flour-1kg', 'tomato-400', 'oil-500', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 }))
     for (const orderItems of [[{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }], numbered]) {
       const { h, book, preview } = await previewed()
       cancels()
@@ -936,6 +936,20 @@ describe('order_replace confirm', () => {
     })
     expect(errorOf(await twoUnnumbered.h.run('order_replace', confirmOf(twoUnnumbered.preview))).code).toBe('replace_incomplete')
     expect(created).toHaveLength(0)
+    const unnumbered = (title: string, canceledCount: number) => ({ title, count: 1, canceledCount })
+    const mixed = await previewed({
+      ...liveOrder,
+      orderItems: [...liveOrder.orderItems, unnumbered('second', 0), unnumbered('already canceled', 1)],
+    })
+    cancels()
+    const notCreated = posts()
+    mixed.book.reads('ORD-100', {
+      orderNumber: 'ORD-100',
+      status: 'canceled',
+      orderItems: [...numbered, unnumbered('line without a number', 1), unnumbered('already canceled', 1)],
+    })
+    expect(errorOf(await mixed.h.run('order_replace', confirmOf(mixed.preview))).code).toBe('replace_incomplete')
+    expect(notCreated).toHaveLength(0)
   })
 
   it('does not take a canceled read-back without lines as released', async () => {
