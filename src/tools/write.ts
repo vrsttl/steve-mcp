@@ -99,7 +99,8 @@ function confirmError(err: unknown, spec: { checkWith: string; conflicts?: Recor
       return new ToolError(answer.code, answer.message, { details: { httpStatus: 409, steveErrorCodes: codes } })
     }
   }
-  if (err instanceof SteveTransientError && !notProcessed(err)) {
+  const accepted = err instanceof ToolError && err.code === 'steve_unexpected_response'
+  if (accepted || (err instanceof SteveTransientError && !notProcessed(err))) {
     return new ToolError(
       'steve_outcome_unknown',
       `Outcome unknown: Steve did not confirm the change, so it may or may not have been applied. Check with ${spec.checkWith} before doing anything else, and do not repeat the change until you know.`,

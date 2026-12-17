@@ -268,7 +268,7 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 | `Incomplete Steve credentials: also set ...` | Add the named variable; a set needs all three values. |
 | `needs Node.js 22 or newer` | Update Node.js. MCP apps use the `node`/`npx` on their PATH, which may differ from your terminal's. |
 | `npm error 404` from npx | The package name is misspelled. Run `npm view steve-mcp version` to check. |
-| Tool error `no_credentials` | The tool asked for an environment you did not configure. Add its set and restart the app, or leave `env` empty. |
+| Tool error `no_credentials` | The tool asked for an environment you did not configure. Add its set and restart the app. For a read tool you can also leave `env` empty; write tools always need it. |
 | Tool error `steve_auth_failed` | Steve rejected the client ID or secret for that environment. Sandbox and production use different credentials. |
 | Tool error `steve_rate_limited` | Wait for the time given in `retryAfterSeconds`, and check `api_budget_status`. |
 | Tool error `confirmation_invalid` | The preview expired (10 minutes), was already confirmed, was for another environment or tool, or the app restarted. Run the preview again. |
