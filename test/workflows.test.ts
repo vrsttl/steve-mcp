@@ -98,6 +98,9 @@ describe('.github/workflows/release.yml', () => {
     const download = releaseJob.steps.find((s) => s.uses?.startsWith('actions/download-artifact@'))
     expect(upload?.with).toMatchObject({ name: 'steve-mcp-mcpb', path: 'steve-mcp.mcpb', 'if-no-files-found': 'error' })
     expect(download?.with).toMatchObject({ name: 'steve-mcp-mcpb' })
+    // Uploaded before npm publish: a failed upload then stops the job before npm has the version.
+    const publishIndex = publishJob.steps.findIndex((s) => s.run !== undefined && /\bnpm publish\b/.test(s.run))
+    expect(publishJob.steps.indexOf(upload as Step)).toBeLessThan(publishIndex)
 
     expect(publishJob.steps.some((s) => s.run?.includes('gh release'))).toBe(false)
     expect(releaseJob.steps.some((s) => s.run !== undefined && /\bnpm\b|pnpm/.test(s.run))).toBe(false)
