@@ -262,7 +262,9 @@ export function copyOrder(order: OrderLike & Raw, today: string): CopiedOrder {
       continue
     }
     if (count <= 0) continue
-    items.push(withoutEmpty({ productNumber, count, title: str(raw.title), price: readPrice(raw.price) }))
+    const price = readPrice(raw.price)
+    if (price === undefined && raw.price != null) leftOut.push(`the price of ${productNumber} (it is not a complete gross or net price)`)
+    items.push(withoutEmpty({ productNumber, count, title: str(raw.title), price }))
   }
   const gender = customerRaw.gender
   const customer = withoutEmpty({

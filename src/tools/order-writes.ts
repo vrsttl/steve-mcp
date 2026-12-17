@@ -113,20 +113,25 @@ function lineKeys(order: Order): string[] {
 /** Canceled with its stock released, and each line of the preview matched by its own listed line. */
 function releasedSince(order: Order, open: readonly string[]): boolean {
   const listed = new Map<string, number>()
-  for (const item of order.orderItems ?? []) listed.set(item.productNumber ?? '', (listed.get(item.productNumber ?? '') ?? 0) + 1)
+  for (const item of order.orderItems ?? []) listed.set(lineKey(item), (listed.get(lineKey(item)) ?? 0) + 1)
   const wanted = new Map<string, number>()
   for (const productNumber of open) wanted.set(productNumber, (wanted.get(productNumber) ?? 0) + 1)
   return reservationReleased(order) && [...wanted].every(([productNumber, lines]) => (listed.get(productNumber) ?? 0) >= lines)
 }
 
-/** Open units per product number ('' for lines without one), and the key of every line. */
+/** A line as product number ('' when it has none) and ordered count; lines carry no stable id. */
+function lineKey(item: NonNullable<Order['orderItems']>[number]): string {
+  return `${item.productNumber ?? ''} x ${item.count ?? 0}`
+}
+
+/** Open units per product number ('' for lines without one), and the key (lineKey) of every line. */
 function openUnits(order: Order): { units: Map<string, number>; lines: string[] } {
   const units = new Map<string, number>()
   const lines: string[] = []
   for (const item of order.orderItems ?? []) {
     const key = item.productNumber ?? ''
     units.set(key, (units.get(key) ?? 0) + (item.count ?? 0) - (item.canceledCount ?? 0))
-    lines.push(key)
+    lines.push(lineKey(item))
   }
   return { units, lines }
 }
@@ -497,18 +502,32 @@ async function nextOrderNumber(ctx: ToolContext, original: string, suffix: strin
   return own.free
 }
 
+/** Optional address fields a replacement may clear by giving null. */
+const CLEARABLE_ADDRESS_FIELDS = new Set(['nameLine2', 'streetNumber', 'district', 'provinceCode'])
+
 const addressPatch = z
-  .object(Object.fromEntries(Object.entries(addressShape).map(([key, schema]) => [key, (schema as z.ZodType).optional()])))
+  .object(
+    Object.fromEntries(
+      Object.entries(addressShape).map(([key, schema]) => {
+        const optional = (schema as z.ZodType).optional()
+        return [key, CLEARABLE_ADDRESS_FIELDS.has(key) ? optional.nullable() : optional]
+      }),
+    ),
+  )
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), 'Give at least one address field.')
   .describe(
-    'Only the address fields that change; the rest is copied. A new street without a streetNumber drops the old house number.',
+    'Only the address fields that change; the rest is copied. null clears nameLine2, streetNumber, district or provinceCode. A new street without a streetNumber drops the old house number.',
   )
 
-function mergeAddress(base: AddressInput, patch: Partial<AddressInput>): AddressInput {
-  const merged = { ...base }
+function mergeAddress(base: AddressInput, patch: Record<string, string | null | undefined>): AddressInput {
+  const merged: Record<string, string | undefined> = { ...base }
   if (patch.street !== undefined) delete merged.streetNumber
-  // The parsed patch holds only the fields that were given.
-  return { ...merged, ...patch }
+  // The parsed patch holds only the fields that were given; null clears one.
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete merged[key]
+    else merged[key] = value
+  }
+  return merged as unknown as AddressInput
 }
 
 const replaceAddress = z.object(addressShape)
@@ -599,7 +618,7 @@ export const orderReplace = defineWriteTool({
     const copy = copyOrder(original, viennaToday())
     const merged: OrderInput = { ...copy.input, orderNotes: input.orderNotes }
     if (input.deliveryAddress !== undefined) {
-      merged.deliveryAddress = mergeAddress(copy.input.deliveryAddress, input.deliveryAddress as Partial<AddressInput>)
+      merged.deliveryAddress = mergeAddress(copy.input.deliveryAddress, input.deliveryAddress as Record<string, string | null | undefined>)
     }
     if (input.items !== undefined) {
       const kept = new Map(copy.input.items.map((item) => [item.productNumber, item]))
@@ -618,6 +637,13 @@ export const orderReplace = defineWriteTool({
     }
     if (merged.items.length === 0) {
       throw new ToolError('preflight_failed', `Order ${old} has no lines left to copy. Give the items for the new order.`)
+    }
+    const repeated = merged.items.find((item, index) => merged.items.findIndex((other) => other.productNumber === item.productNumber) !== index)
+    if (repeated !== undefined) {
+      throw new ToolError(
+        'preflight_failed',
+        `Order ${old} has more than one open line for ${repeated.productNumber}, which order_create cannot take. Give the items for the new order.`,
+      )
     }
     const local = checkLocally(merged)
     const newOrderNumber = await nextOrderNumber(ctx, old, input.suffix)
@@ -665,12 +691,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
     ctx.writeAudit(auditEntry(ctx, 'order_replace', write.confirmationId, { step: name, target, outcome, err, code }))
 
   const date = payload.finishWith.desiredShippingDate
-  if (date !== undefined && date < viennaToday()) {
-    throw new ToolError(
-      'invalid_input',
-      `The desired shipping date ${date} has passed since the preview. Nothing was changed. Run the preview again; the copy leaves a past date out.`,
-    )
-  }
+  const datePassed = () => date !== undefined && date < viennaToday()
   // Nothing has changed yet: the old order must still be there and the new number free.
   const known = await takenNumbers(ctx, [old, newOrderNumber])
   const current = known.get(old)
@@ -696,6 +717,18 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
   }
   if (openLines(current) !== payload.lines) {
     throw new ToolError('steve_conflict', `The lines of order ${old} changed after the preview. Nothing was changed. Run the preview again.`)
+  }
+  if (current.cancelable !== true) {
+    throw new ToolError(
+      'steve_conflict',
+      `Steve no longer allows order ${old} to be canceled (this changed after the preview). Nothing was changed. Check with order_get.`,
+    )
+  }
+  if (datePassed()) {
+    throw new ToolError(
+      'invalid_input',
+      `The desired shipping date ${date} has passed since the preview. Nothing was changed. Run the preview again; the copy leaves a past date out.`,
+    )
   }
   try {
     const result = await ctx.steve.api.POST('/order/{orderNumber}/cancel', {
@@ -759,6 +792,16 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
     )
   }
   await step('cancel_check', old, 'ok')
+
+  if (datePassed()) {
+    await step('create', newOrderNumber, 'partial', undefined, 'replace_incomplete')
+    throw incomplete(
+      ctx,
+      payload,
+      'create',
+      `REPLACEMENT NOT FINISHED. Order ${old} is canceled (its number is burned), but the desired shipping date ${date} has passed, so ${newOrderNumber} was NOT sent. Run order_create with details.finishWith.input without desiredShippingDate (or with a later one). Never re-create under ${old}.`,
+    )
+  }
 
   try {
     const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber: newOrderNumber } }, body })
