@@ -64,6 +64,16 @@ export const openDelivery = {
   trackingUrls: [{ trackingUrl: 'https://track.example/old', trackingUrlId: 3 }, { trackingUrl: null, trackingUrlId: 4 }],
 }
 
+/** Existing links, one carrying a user name and password, one not a URL at all. */
+export const deliveryWithSecretLink = {
+  inboundDeliveryNumber: 'IB-7',
+  status: 'open',
+  trackingUrls: [
+    { trackingUrl: 'https://carrier:hunter2@track.example/a', trackingUrlId: 5 },
+    { trackingUrl: 'not a url', trackingUrlId: 6 },
+  ],
+}
+
 export const canceledDelivery = { ...openDelivery, status: 'deleted' }
 
 export const startedDelivery = { inboundDeliveryNumber: 'IB-7', status: 'in_progress', trackingUrls: null }

@@ -46,7 +46,7 @@ describe('createConfirmationStore', () => {
     expect(reasonOf(() => store.take(saved.id, 't', 'sandbox'))).toBe('used')
   })
 
-  it('starts fresh when the same change is previewed again', () => {
+  it('starts fresh when the same change is previewed again: the same id works once more', () => {
     let now = 0
     const store = createConfirmationStore(() => now)
     const first = store.save(write)

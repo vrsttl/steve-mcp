@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { matchSupplier, normalizeSupplierName } from '../../src/tools/inbound-writes.js'
 import {
@@ -10,6 +10,7 @@ import {
   createBody,
   createInput,
   createdInbound,
+  deliveryWithSecretLink,
   openDelivery,
   productNotFound,
   startedDelivery,
@@ -18,6 +19,10 @@ import {
 import { collection, errorOf, json, query, resultOf, steveRoute, useMsw, writeHarness } from '../helpers/steve.js'
 
 useMsw()
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const notFound = () => json({ errors: [{ code: 'DATA_NOT_FOUND' }] }, 404)
 
@@ -103,6 +108,17 @@ describe('inbound_delivery_create preview', () => {
     expect(resultOf(await h.run('inbound_delivery_create', createInput)).warnings).toEqual([
       'Steve lists these products with another supplier, so it may refuse them for Effeuno S.r.l. (501) (PRODUCT_COULD_NOT_BE_ADDED_FOR_SUPPLIER): effeuno-n3 (supplier 495).',
     ])
+  })
+
+  it('decides "in the past" by the date in Austria', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T23:30:00Z'))
+    const h = writeHarness()
+    readyToCreate()
+    const yesterday = resultOf(await h.run('inbound_delivery_create', { ...createInput, expectedDeliveryDate: '2026-12-17' }))
+    expect(yesterday.warnings).toEqual(['The expected date is in the past.'])
+    const today = resultOf(await h.run('inbound_delivery_create', { ...createInput, expectedDeliveryDate: '2026-12-18' }))
+    expect(today).not.toHaveProperty('warnings')
   })
 
   it('stops when the reference already exists', async () => {
@@ -361,9 +377,32 @@ describe('inbound_tracking_url_add', () => {
 
   it('accepts only absolute http and https links', async () => {
     const h = writeHarness()
-    for (const trackingUrl of ['ftp://x.example/1', '/track/1', 'not a url']) {
+    for (const trackingUrl of ['ftp://x.example/1', '/track/1', 'not a url', 'https://alice:pw@track.example/1', 'https://bob@track.example/1']) {
       expect(errorOf(await h.run('inbound_tracking_url_add', { ...input, trackingUrl })).code).toBe('invalid_input')
     }
+  })
+
+  it('never shows the user name or password of an existing link', async () => {
+    const h = writeHarness()
+    steveRoute('get', '/inbound-delivery/:inboundDeliveryNumber', () => json(deliveryWithSecretLink))
+    const preview = resultOf(await h.run('inbound_tracking_url_add', input))
+    expect(preview.details.existingTrackingUrls).toEqual(['https://track.example/a', 'not a url'])
+    expect(JSON.stringify(preview)).not.toContain('hunter2')
+    const same = resultOf(
+      await h.run('inbound_tracking_url_add', { ...input, trackingUrl: 'https://track.example/b' }),
+    )
+    expect(same.details.existingTrackingUrls).toEqual(['https://track.example/a', 'not a url'])
+  })
+
+  it('accepts the long references delivery creation accepts', async () => {
+    const h = writeHarness()
+    const long = 'R'.repeat(248)
+    steveRoute('get', '/inbound-delivery/:inboundDeliveryNumber', () => json({ ...openDelivery, inboundDeliveryNumber: long }))
+    expect(resultOf(await h.run('inbound_tracking_url_add', { ...input, inboundDeliveryNumber: long })).changes).toBe(true)
+    expect(resultOf(await h.run('inbound_delivery_cancel', { env: 'sandbox', inboundDeliveryNumber: long })).changes).toBe(true)
+    expect(errorOf(await h.run('inbound_delivery_cancel', { env: 'sandbox', inboundDeliveryNumber: 'R'.repeat(249) })).code).toBe(
+      'invalid_input',
+    )
   })
 
   it('stops when the delivery does not exist', async () => {
