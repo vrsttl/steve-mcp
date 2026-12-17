@@ -352,12 +352,14 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
   // Repeated lines of a product (a copied order) count together; the title is the first line's.
   const old = new Map<string, ItemInput>()
   const groups = new Map<string, Map<string, number>>()
+  const titles = new Map<string, Set<string>>()
   for (const item of before.items) {
     const was = old.get(item.productNumber)
     old.set(item.productNumber, was === undefined ? item : { ...was, count: was.count + item.count })
     const byPrice = groups.get(item.productNumber) ?? new Map<string, number>()
     byPrice.set(priceText(item.price), (byPrice.get(priceText(item.price)) ?? 0) + item.count)
     groups.set(item.productNumber, byPrice)
+    titles.set(item.productNumber, (titles.get(item.productNumber) ?? new Set<string>()).add(shown(item.title)))
   }
   const next = new Map(after.items.map((i) => [i.productNumber, i]))
   for (const [productNumber, item] of next) {
@@ -375,7 +377,10 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
     if (byPrice.size === 1 && priceText(was.price) !== priceText(item.price)) {
       lines.push(`Items: ${productNumber} price ${priceText(was.price)} -> ${priceText(item.price)}`)
     }
-    if (was.title !== item.title) lines.push(`Items: ${productNumber} title ${shown(was.title)} -> ${shown(item.title)}`)
+    const named = titles.get(productNumber) as Set<string>
+    // Lines with different titles: show them all, as the first alone would hide the others.
+    if (named.size > 1) lines.push(`Items: ${productNumber} title ${[...named].join(' + ')} -> ${shown(item.title)}`)
+    else if (was.title !== item.title) lines.push(`Items: ${productNumber} title ${shown(was.title)} -> ${shown(item.title)}`)
   }
   for (const [productNumber, item] of old) {
     if (!next.has(productNumber)) lines.push(`Items: remove ${productNumber} (was ${item.count})`)
