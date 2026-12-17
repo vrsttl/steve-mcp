@@ -21,6 +21,7 @@ const READ_TOOLS = [
   'product_get',
   'product_list',
   'product_journal',
+  'product_stock_check',
   'product_draft_list',
   'supplier_list',
   'brand_list',
