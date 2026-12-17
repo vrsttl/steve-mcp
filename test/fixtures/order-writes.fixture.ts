@@ -1,3 +1,5 @@
+import type { OrderInput } from '../../src/tools/order-payload.js'
+
 /**
  * Inputs and Steve answers for order_create, order_cancel and order_replace.
  * Synthetic data only: made-up people, @example.com addresses, invented streets.
@@ -161,7 +163,7 @@ export const replacementOrder = {
 }
 
 /** The order_create input that finishes a replacement of liveOrder with the postal code fixed. */
-export const replacementInput = {
+export const replacementInput: OrderInput = {
   customer: {
     firstname: 'Erika',
     lastname: 'Beispiel',
