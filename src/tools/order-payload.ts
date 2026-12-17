@@ -46,7 +46,7 @@ const deliveryAddressField = z.object(addressShape).describe('Delivery address.'
 
 const invoiceAddressField = z
   .object({
-    street: addressShape.street,
+    street: text(STEVE_ADDRESS_LIMITS.street, `Street of the invoice address, at most ${STEVE_ADDRESS_LIMITS.street} characters (not fitted like the delivery street).`),
     streetNumber: addressShape.streetNumber,
     zipCode: addressShape.zipCode,
     district: addressShape.district,
@@ -321,6 +321,10 @@ export function units(items: readonly ItemInput[]): number {
 }
 
 /** What changes between two order inputs, in plain words (one line per change). */
+function priceText(price: ItemInput['price']): string {
+  return price === undefined ? '(none)' : `${price.value} ${price.currencyCode} ${price.type} (VAT ${price.vat}%)`
+}
+
 export function describeChanges(before: OrderInput, after: OrderInput): string[] {
   const lines: string[] = []
   const a = before.deliveryAddress as Partial<Record<(typeof DELIVERY_KEYS)[number], string>>
@@ -328,15 +332,22 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
   for (const key of DELIVERY_KEYS) {
     if (a[key] !== b[key]) lines.push(`Delivery address, ${ADDRESS_LABELS[key]}: ${shown(a[key])} -> ${shown(b[key])}`)
   }
-  const old = new Map(before.items.map((i) => [i.productNumber, i.count]))
-  const next = new Map(after.items.map((i) => [i.productNumber, i.count]))
-  for (const [productNumber, count] of next) {
+  const old = new Map(before.items.map((i) => [i.productNumber, i]))
+  const next = new Map(after.items.map((i) => [i.productNumber, i]))
+  for (const [productNumber, item] of next) {
     const was = old.get(productNumber)
-    if (was === undefined) lines.push(`Items: add ${productNumber} x ${count}`)
-    else if (was !== count) lines.push(`Items: ${productNumber} ${was} -> ${count}`)
+    if (was === undefined) {
+      lines.push(`Items: add ${productNumber} x ${item.count}`)
+      continue
+    }
+    if (was.count !== item.count) lines.push(`Items: ${productNumber} ${was.count} -> ${item.count}`)
+    if (priceText(was.price) !== priceText(item.price)) {
+      lines.push(`Items: ${productNumber} price ${priceText(was.price)} -> ${priceText(item.price)}`)
+    }
+    if (was.title !== item.title) lines.push(`Items: ${productNumber} title ${shown(was.title)} -> ${shown(item.title)}`)
   }
-  for (const [productNumber, count] of old) {
-    if (!next.has(productNumber)) lines.push(`Items: remove ${productNumber} (was ${count})`)
+  for (const [productNumber, item] of old) {
+    if (!next.has(productNumber)) lines.push(`Items: remove ${productNumber} (was ${item.count})`)
   }
   if (before.orderNotes !== after.orderNotes) lines.push(`Order notes: ${shown(before.orderNotes)} -> ${shown(after.orderNotes)}`)
   return lines

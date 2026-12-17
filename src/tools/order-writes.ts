@@ -31,7 +31,7 @@ import {
   type OrderInput,
 } from './order-payload.js'
 import { orderRow, type OrderLike } from './orders.js'
-import { auditEntry, confirmError, defineWriteTool, noChange, outcomeOf, type ConflictAnswer } from './write.js'
+import { auditEntry, confirmError, defineWriteTool, noChange, outcomeOf, type ConfirmedWrite, type ConflictAnswer } from './write.js'
 
 /** Read-backs of a canceled order before order_replace gives up (about 8 seconds). */
 export const CANCEL_CHECKS = 5
@@ -85,15 +85,25 @@ function isCanceled(order: Order): boolean {
 /**
  * The stock reservation as Steve exposes it on the order: every line canceled
  * (or delivered). Steve's stock references do not name the order (sandbox,
- * 2026-12-17), so the per-line canceled count is the signal. Bundle lines carry
- * no count and are not checked.
+ * 2026-12-17), so the per-line canceled count is the signal. A bundle line is
+ * the one Steve marks with canceledCount null (spec: "null for bundles"); its
+ * parts are their own lines. Any other line without a count is not released.
  */
 function reservationReleased(order: Order): boolean {
   return (order.orderItems ?? []).every((item) => {
-    if (typeof item.canceledCount !== 'number') return true
+    if (item.canceledCount === null) return true
+    if (typeof item.canceledCount !== 'number') return false
     return item.canceledCount + (item.deliveredCount ?? 0) >= (item.count ?? 0)
   })
 }
+
+/** Something of the order shipped: a delivery, or a delivered unit on a line. */
+function hasShipped(order: Order): boolean {
+  return (order.delivery ?? []).length > 0 || (order.orderItems ?? []).some((item) => (item.deliveredCount ?? 0) > 0)
+}
+
+/** Replacements running in this process, by environment, shop and order. */
+const replacing = new Set<string>()
 
 interface ProductRow {
   productNumber?: string
@@ -575,96 +585,131 @@ export const orderReplace = defineWriteTool({
   },
   async execute(ctx, write) {
     const payload = write.payload
-    const { orderNumber: old, newOrderNumber, body } = payload
-    const step = (name: string, target: string, outcome: Parameters<typeof auditEntry>[3]['outcome'], err?: unknown, code?: string) =>
-      ctx.writeAudit(auditEntry(ctx, 'order_replace', write.confirmationId, { step: name, target, outcome, err, code }))
-
-    // Nothing has changed yet: the old order must still be there and the new number free.
-    const known = await takenNumbers(ctx, [old, newOrderNumber])
-    const current = known.get(old)
-    if (current === undefined) {
-      throw new ToolError('not_found', `Steve no longer lists order ${old}. Nothing was changed. Check with order_get.`)
+    const { orderNumber: old, newOrderNumber } = payload
+    const key = `${ctx.env}:${ctx.steve.shopCode}:${old}`
+    if (replacing.has(key)) {
+      throw new ToolError('steve_conflict', `Another replacement of order ${old} is running in this app. Nothing was changed by this one.`)
     }
-    if (known.has(newOrderNumber)) {
-      throw new ToolError(
-        'already_exists',
-        `Steve now has an order ${newOrderNumber}, so it cannot be the replacement. Nothing was changed. Run the preview again for a new number.`,
-      )
-    }
-
-    let alreadyCanceled = isCanceled(current)
-    if (!alreadyCanceled) {
-      try {
-        const result = await ctx.steve.api.POST('/order/{orderNumber}/cancel', {
-          params: { path: { orderNumber: old }, query: { shopCode: ctx.steve.shopCode } },
-        })
-        writeAnswer(result.data, ['orderNumber', 'status'])
-      } catch (err) {
-        if (!isAlreadyCanceled(err)) {
-          await step('cancel', old, outcomeOf(confirmError(err, { checkWith: 'order_get', conflicts: CANCEL_CONFLICTS }).code), err)
-          throw err
-        }
-        alreadyCanceled = true
-      }
-    }
-    await step('cancel', old, 'ok')
-
-    let checked: Order | undefined
-    let checks = 0
-    while (checks < CANCEL_CHECKS) {
-      if (checks > 0) await ctx.sleep(CANCEL_CHECK_DELAY_MS)
-      checks += 1
-      checked = await readOrder(ctx, old).catch(() => undefined)
-      if (checked !== undefined && isCanceled(checked) && reservationReleased(checked)) break
-    }
-    const done = checked !== undefined && isCanceled(checked) && reservationReleased(checked)
-    if (!done) {
-      await step('cancel_check', old, 'partial', undefined, 'replace_incomplete')
-      const seen =
-        checked === undefined
-          ? 'could not be read'
-          : isCanceled(checked)
-            ? 'reads canceled, but its lines still hold stock'
-            : `still reads ${checked.status ?? 'unknown'}`
-      throw incomplete(
-        ctx,
-        payload,
-        'cancel_check',
-        `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; once it shows canceled, create the new order with order_create and the input in details.finishWith. Never re-create under ${old}: a canceled number is burned.`,
-        { cancelChecks: checks },
-      )
-    }
-    await step('cancel_check', old, 'ok')
-
+    replacing.add(key)
     try {
-      const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber: newOrderNumber } }, body })
-      writeAnswer(result.data, ['orderNumber', 'status'])
-    } catch (err) {
-      const error = confirmError(err, { checkWith: 'order_get', conflicts: { ORDER_ALREADY_EXISTS } })
-      await step('create', newOrderNumber, outcomeOf(error.code), err, error.code)
-      const lead = `REPLACEMENT NOT FINISHED. Order ${old} is canceled (its number is burned), but`
-      const message =
-        error.code === 'steve_outcome_unknown'
-          ? `${lead} Steve did not confirm whether ${newOrderNumber} was created. Check with order_get ${newOrderNumber} first. Only if it does not exist, create it with order_create and the input in details.finishWith.`
-          : error.code === 'already_exists'
-            ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith and another orderNumber (never ${old}).`
-            : `${lead} Steve refused to create ${newOrderNumber}: ${toToolError(err).message} The customer has no live order now. Fix the cause and run order_create with the input in details.finishWith (preview, then confirm). Never re-create under ${old}.`
-      throw incomplete(ctx, payload, 'create', message, compact({ steveErrorCodes: steveErrorCodes(err) }))
+      return await replaceOrder(ctx, write)
+    } finally {
+      replacing.delete(key)
     }
-    await step('create', newOrderNumber, 'ok')
-
-    const created = await readBackCreated(ctx, newOrderNumber, body)
-    await step('read_back', newOrderNumber, created.verified ? 'ok' : 'failed')
-    return compact({
-      replaced: true,
-      canceledOrderNumber: old,
-      alreadyCanceled: alreadyCanceled || undefined,
-      newOrderNumber,
-      cancelChecks: checks,
-      stockReleased: true,
-      ...created,
-      message: `Order ${old} is canceled and its stock released; it is replaced by ${newOrderNumber}. ${created.message}`,
-    })
   },
 })
 
+async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePayload>) {
+  const payload = write.payload
+  const { orderNumber: old, newOrderNumber, body } = payload
+  const step = (name: string, target: string, outcome: Parameters<typeof auditEntry>[3]['outcome'], err?: unknown, code?: string) =>
+    ctx.writeAudit(auditEntry(ctx, 'order_replace', write.confirmationId, { step: name, target, outcome, err, code }))
+
+  // Nothing has changed yet: the old order must still be there and the new number free.
+  const known = await takenNumbers(ctx, [old, newOrderNumber])
+  const current = known.get(old)
+  if (current === undefined) {
+    throw new ToolError('not_found', `Steve no longer lists order ${old}. Nothing was changed. Check with order_get.`)
+  }
+  if (known.has(newOrderNumber)) {
+    throw new ToolError(
+      'already_exists',
+      `Steve now has an order ${newOrderNumber}, so it cannot be the replacement. Nothing was changed. Run the preview again for a new number.`,
+    )
+  }
+
+  const lookFirst = 'Look for a replacement with order_list before you create one with order_create.'
+  if (isCanceled(current)) {
+    throw new ToolError('steve_conflict', `Order ${old} was canceled after the preview (perhaps by another replacement). Nothing was changed. ${lookFirst}`)
+  }
+  if (hasShipped(current)) {
+    throw new ToolError(
+      'steve_conflict',
+      `Part of order ${old} shipped after the preview. Nothing was changed. A full copy would send shipped goods twice: check with order_get.`,
+    )
+  }
+  try {
+    const result = await ctx.steve.api.POST('/order/{orderNumber}/cancel', {
+      params: { path: { orderNumber: old }, query: { shopCode: ctx.steve.shopCode } },
+    })
+    writeAnswer(result.data, ['orderNumber', 'status'])
+  } catch (err) {
+    if (isAlreadyCanceled(err)) {
+      await step('cancel', old, 'rejected', err, 'steve_conflict')
+      throw new ToolError(
+        'steve_conflict',
+        `Steve reports order ${old} as already canceled by someone else just now, so the new order ${newOrderNumber} was NOT created. ${lookFirst}`,
+        { details: { steveErrorCodes: steveErrorCodes(err) } },
+      )
+    }
+    await step('cancel', old, outcomeOf(confirmError(err, { checkWith: 'order_get', conflicts: CANCEL_CONFLICTS }).code), err)
+    throw err
+  }
+  await step('cancel', old, 'ok')
+
+  let checked: Order | undefined
+  let checks = 0
+  while (checks < CANCEL_CHECKS) {
+    if (checks > 0) await ctx.sleep(CANCEL_CHECK_DELAY_MS)
+    checks += 1
+    checked = await readOrder(ctx, old).catch(() => undefined)
+    if (checked !== undefined && isCanceled(checked) && (hasShipped(checked) || reservationReleased(checked))) break
+  }
+  if (checked !== undefined && isCanceled(checked) && hasShipped(checked)) {
+    await step('cancel_check', old, 'partial', undefined, 'replace_incomplete')
+    throw incomplete(
+      ctx,
+      payload,
+      'cancel_check',
+      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check what shipped with order_get, then create what is still missing with order_create (details.finishWith is the full copy; reduce it first). Never re-create under ${old}.`,
+      { cancelChecks: checks },
+    )
+  }
+  const done = checked !== undefined && isCanceled(checked) && reservationReleased(checked)
+  if (!done) {
+    await step('cancel_check', old, 'partial', undefined, 'replace_incomplete')
+    const seen =
+      checked === undefined
+        ? 'could not be read'
+        : isCanceled(checked)
+          ? 'reads canceled, but its lines still hold stock'
+          : `still reads ${checked.status ?? 'unknown'}`
+    throw incomplete(
+      ctx,
+      payload,
+      'cancel_check',
+      `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ${old}: a canceled number is burned.`,
+      { cancelChecks: checks },
+    )
+  }
+  await step('cancel_check', old, 'ok')
+
+  try {
+    const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber: newOrderNumber } }, body })
+    writeAnswer(result.data, ['orderNumber', 'status'])
+  } catch (err) {
+    const error = confirmError(err, { checkWith: 'order_get', conflicts: { ORDER_ALREADY_EXISTS } })
+    await step('create', newOrderNumber, outcomeOf(error.code), err, error.code)
+    const lead = `REPLACEMENT NOT FINISHED. Order ${old} is canceled (its number is burned), but`
+    const message =
+      error.code === 'steve_outcome_unknown'
+        ? `${lead} Steve did not confirm whether ${newOrderNumber} was created. Check with order_get ${newOrderNumber} first. Only if it does not exist, create it with order_create and the input in details.finishWith.`
+        : error.code === 'already_exists'
+          ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith and another orderNumber (never ${old}).`
+          : `${lead} Steve refused to create ${newOrderNumber}: ${toToolError(err).message} The customer has no live order now. Fix the cause and run order_create with the input in details.finishWith (preview, then confirm). Never re-create under ${old}.`
+    throw incomplete(ctx, payload, 'create', message, compact({ steveErrorCodes: steveErrorCodes(err) }))
+  }
+  await step('create', newOrderNumber, 'ok')
+
+  const created = await readBackCreated(ctx, newOrderNumber, body)
+  await step('read_back', newOrderNumber, created.verified ? 'ok' : 'failed')
+  return compact({
+    replaced: true,
+    canceledOrderNumber: old,
+    newOrderNumber,
+    cancelChecks: checks,
+    stockReleased: true,
+    ...created,
+    message: `Order ${old} is canceled and its stock released; it is replaced by ${newOrderNumber}. ${created.message}`,
+  })
+}

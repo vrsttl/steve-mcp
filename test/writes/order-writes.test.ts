@@ -845,6 +845,19 @@ describe('order_replace confirm', () => {
     }
   })
 
+  it('goes on when the canceled read-back lists no deliveries and no delivered counts', async () => {
+    for (const readBack of [
+      { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }] },
+      { orderNumber: 'ORD-100', status: 'canceled' },
+    ]) {
+      const { h, book, preview } = await previewed()
+      cancels()
+      posts(() => json(replacementOrder, 201))
+      book.reads('ORD-100', readBack)
+      expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({ replaced: true, cancelChecks: 1 })
+    }
+  })
+
   it('runs one replacement of an order at a time in this app', async () => {
     const h = writeHarness()
     const book = orderBook({ 'ORD-100': liveOrder })

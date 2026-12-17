@@ -228,7 +228,7 @@ Each takes an optional `env` (`sandbox` or `prod`); without it the default envir
 | `inbound_delivery_create` | the reference is new; the supplier (by number or name, as `supplier_list` shows it); every product is activated (a draft cannot be announced); warns when Steve lists a product with another supplier | `POST /inbound-delivery/{inboundDeliveryNumber}` |
 | `inbound_delivery_cancel` | the delivery exists; warns when receiving has started | `POST /inbound-delivery/{inboundDeliveryNumber}/cancel` |
 | `inbound_tracking_url_add` | the delivery exists and does not have the link yet; links with a user name or password are refused, and links are shown without a fragment or token-like query values | `POST /inbound-delivery/{inboundDeliveryNumber}/tracking-url` |
-| `order_create` | the order number is new (one batched `GET /order` by number; a canceled number counts as taken); every product exists and can be ordered (warns when stock is short); the delivery address goes through the client's address normalizer and the preview shows it as Steve will get it; a requested delivery service exists | `POST /order/{orderNumber}`, then reads the order back |
+| `order_create` | the order number is new (one batched `GET /order` by number; a canceled number counts as taken); every product exists and can be ordered (warns when stock is short); the delivery address goes through the client's address normalizer and the preview shows it as Steve will get it (an invoice street must already fit in 35 characters); a requested delivery service exists | `POST /order/{orderNumber}`, then reads the order back |
 | `order_cancel` | the order exists; shows its status and whether Steve still allows a cancel; says when it is already canceled | `POST /order/{orderNumber}/cancel`, then reads the order back (status, stock released) |
 | `order_replace` | the order exists, has not shipped and is cancelable; builds the new order (a copy plus your changes, with `orderNotes`), finds the next free number and lists the changes in plain words; then the same checks as `order_create` | `POST /order/{orderNumber}/cancel`, read-backs until canceled, `POST /order/{newOrderNumber}`, read-back |
 
@@ -238,15 +238,16 @@ There is no tool for roles or permissions.
 
 **Orders are never changed in place.** A Steve order is immutable once created; no tool patches it. To change one, `order_replace`:
 
-1. cancels it (`POST /order/{orderNumber}/cancel`; an "already canceled" answer counts as done),
-2. reads it back, up to 5 times about 2 seconds apart, until Steve shows it `canceled` and every line canceled, which is how the order shows its stock reservation released (Steve's stock references do not name the order),
+1. cancels it (`POST /order/{orderNumber}/cancel`),
+2. reads it back, up to 5 times about 2 seconds apart, until Steve shows it `canceled` and every line canceled, which is how the order shows its stock reservation released (Steve's stock references do not name the order; a bundle line, which Steve marks with a canceled count of null, is skipped, and any other line without a count is not released),
 3. creates the new order under the next free number, `<number>-2`, `-3`, ... (a number ending in `-2` to `-99` continues its base's series when Steve has the base order), or `<number>-<suffix>` when you give `suffix`,
 4. reads the new order back.
 
 - The new order is the old one copied (customer, both addresses, open lines with their prices, slip notes, references, delivery costs) plus your changes: `orderNotes` (required), any delivery address fields, all lines (`items`, keeping known prices and titles) and a delivery service. The "sticker" line Steve adds to every order by itself, a desired shipping date in the past and Amazon references are not copied; the preview says so.
-- Before the cancel, the confirm checks again that the old order is listed and the new number is free; otherwise nothing is changed.
+- Before the cancel, the confirm checks again that the old order is listed, not canceled and not partly shipped, and that the new number is free; otherwise nothing is changed. If Steve answers the cancel with "already canceled" (someone else canceled it in between), nothing is created either. Only one replacement of an order runs at a time in one app.
+- If the read-back shows the canceled order had partly shipped, the new order is not created: a full copy would send shipped goods twice.
 - A canceled number is burned: it is never used again, and nothing is ever re-created under it.
-- If the cancel went through but the order does not show canceled within the checks, or the create then fails or is not confirmed, the answer is `replace_incomplete`. It says in capitals that the replacement is not finished and gives the exact `order_create` input to finish by hand in `details.finishWith` (with what to check first when the outcome is unknown).
+- If the cancel went through but the order does not show canceled with its stock released within the checks, or the create then fails or is not confirmed, the answer is `replace_incomplete`. It says in capitals that the replacement is not finished and gives the exact `order_create` input to finish by hand in `details.finishWith`. When Steve did not confirm the create, the new order may already exist: check it with `order_get` before any `order_create`.
 - Each step is written to the audit log (`step`: `cancel`, `cancel_check`, `create`, `read_back`) next to the usual line for the confirm.
 - Steve picks the carrier itself. In the sandbox (2026-12-17) it ignored a requested delivery service and accepted unknown codes, so the tools check the code against `GET /delivery-service`, send it, warn that Steve may ignore it, and report what Steve chose. Put a carrier request in `orderNotes` when it matters. Any order note holds the order for a manual check (`examination`) before it ships.
 - `order_cancel` maps Steve's conflicts: `ORDER_ALREADY_CANCELED` counts as done; `ORDER_NOT_CANCELABLE` and `ORDER_CANCELLATION_ALREADY_EXISTS` (a cancel waiting for niceshops to approve it by hand) answer `steve_conflict` with a plain message. `order_create` answers `already_exists` for `ORDER_ALREADY_EXISTS`, never a silent success.
@@ -291,7 +292,7 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 | Tool error `steve_rate_limited` | Wait for the time given in `retryAfterSeconds`, and check `api_budget_status`. |
 | Tool error `confirmation_invalid` | The preview expired (10 minutes), was already confirmed, was for another environment or tool, or the app restarted. Run the preview again. |
 | Tool error `steve_outcome_unknown` | Steve may or may not have applied the write. Check with the read tool the message names before doing anything else. |
-| Tool error `replace_incomplete` | An `order_replace` stopped halfway: the old order is canceled (or its cancel was sent) but the new one does not exist. Follow the message, then call `order_create` with `details.finishWith`. Never reuse the old number. |
+| Tool error `replace_incomplete` | An `order_replace` stopped halfway: the old order is canceled (or its cancel was sent) and the new one was not created, or Steve did not confirm whether it was. Follow the message: when the outcome is unknown, check the new number with `order_get` first; only if it does not exist, call `order_create` with `details.finishWith`. Never reuse the old number. |
 | Changed a setting but nothing happens | MCP apps read the configuration when they start the server: restart the app (or reload the server). |
 
 ## Development
