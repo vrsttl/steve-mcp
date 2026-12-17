@@ -33,7 +33,7 @@ import { orderGet, orderList } from './orders.js'
 import { productGet, productJournal, productList } from './products.js'
 import { deliveryExpenseQuote, deliveryServiceList } from './quotes.js'
 import { reportClearingOrders, reportInventoryMovements } from './reports.js'
-import { stockGet } from './stock.js'
+import { productStockCheck, stockGet } from './stock.js'
 
 export const TOOLS: readonly ToolDefinition[] = [
   orderGet,
@@ -46,6 +46,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   productGet,
   productList,
   productJournal,
+  productStockCheck,
   productDraftList,
   supplierList,
   brandList,

@@ -1,7 +1,17 @@
 import { z } from 'zod'
 
 import type { Loose } from './common.js'
-import { codeListField, compact, envField } from './common.js'
+import {
+  codeListField,
+  compact,
+  cursorField,
+  envField,
+  fetchPage,
+  idField,
+  joinList,
+  limitField,
+  listAnswer,
+} from './common.js'
 import { READ_ONLY, defineTool } from './define.js'
 
 export type StockLike = Loose<{
@@ -46,5 +56,59 @@ export const stockGet = defineTool({
     const answer: Record<string, unknown> = { count: rows.length, stock: rows.map(stockRow) }
     if (notFound.length > 0) answer.notFound = notFound
     return answer
+  },
+})
+
+export const STOCK_CHECK_STATUSES = ['open', 'finished', 'nullified'] as const
+export const STOCK_CHECK_TYPES = ['inventory', 'expiration_date', 'ean'] as const
+
+type StockCheckLike = Loose<{
+  stockCheckNumber?: string
+  type?: string
+  status?: string
+  createdDate?: string
+  completedAt?: string
+}>
+
+export function stockCheckRow(check: StockCheckLike) {
+  return compact({
+    stockCheckNumber: check.stockCheckNumber,
+    type: check.type,
+    status: check.status,
+    createdDate: check.createdDate,
+    completedAt: check.completedAt,
+  })
+}
+
+export const productStockCheck = defineTool({
+  name: 'product_stock_check',
+  title: 'Warehouse stock checks',
+  description:
+    'Lists the stock checks the warehouse ran or still has to run for one product: inventory counts, expiry-date checks and EAN checks, with their status (open, finished or nullified) and dates. Read-only: it does not request a new check.',
+  inputSchema: z.object({
+    env: envField,
+    productNumber: idField('The product number (SKU).'),
+    status: z.array(z.enum(STOCK_CHECK_STATUSES)).min(1).optional().describe('Only checks in these states.'),
+    type: z.array(z.enum(STOCK_CHECK_TYPES)).min(1).optional().describe('Only checks of these kinds.'),
+    limit: limitField,
+    cursor: cursorField,
+  }),
+  annotations: READ_ONLY,
+  async handler(ctx, input) {
+    const page = await fetchPage(input, (page, pageSize) =>
+      ctx.steve.api.GET('/product/{productNumber}/stock-check', {
+        params: {
+          path: { productNumber: input.productNumber },
+          query: {
+            shopCode: ctx.steve.shopCode,
+            'filter[status]': joinList(input.status),
+            'filter[type]': joinList(input.type),
+            page,
+            pageSize,
+          },
+        },
+      }),
+    )
+    return { productNumber: input.productNumber, ...listAnswer('stockChecks', page.rows.map(stockCheckRow), page.next) }
   },
 })

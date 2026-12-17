@@ -86,6 +86,10 @@
       "description": "Stock change history"
     },
     {
+      "name": "product_stock_check",
+      "description": "Warehouse stock checks"
+    },
+    {
       "name": "product_draft_list",
       "description": "List product drafts"
     },
