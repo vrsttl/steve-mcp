@@ -112,6 +112,14 @@ describe('describeChanges of repeated lines', () => {
     expect(describeChanges(before, { deliveryAddress: address, items: [{ productNumber: 'p', count: 5 }] })).toEqual([])
     expect(describeChanges(before, { deliveryAddress: address, items: [{ productNumber: 'p', count: 4 }] })).toEqual(['Items: p 5 -> 4'])
   })
+
+  it('names every price group of a product whose lines had different prices', () => {
+    const at = (value: number) => ({ value, currencyCode: 'EUR', type: 'gross' as const, vat: 10 })
+    const before = { deliveryAddress: address, items: [{ productNumber: 'p', count: 2, price: at(10) }, { productNumber: 'p', count: 3, price: at(20) }] }
+    expect(describeChanges(before, { deliveryAddress: address, items: [{ productNumber: 'p', count: 5, price: at(10) }] })).toEqual([
+      'Items: p 2 at 10 EUR gross (VAT 10%) + 3 at 20 EUR gross (VAT 10%) -> 5 at 10 EUR gross (VAT 10%)',
+    ])
+  })
 })
 
 describe('viennaToday', () => {

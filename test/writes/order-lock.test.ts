@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, readdir, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { rmSync, writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { LOCK_TTL_MS, createFileLocks, createMemoryLocks } from '../../src/order-lock.js'
 
@@ -10,7 +11,9 @@ import { LOCK_TTL_MS, createFileLocks, createMemoryLocks } from '../../src/order
 const GONE_PID = 2_147_483_646
 
 async function lockDir(): Promise<string> {
-  return join(await mkdtemp(join(tmpdir(), 'steve-mcp-lock-')), 'locks')
+  const root = await mkdtemp(join(tmpdir(), 'steve-mcp-lock-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  return join(root, 'locks')
 }
 
 /** Take `key` once to learn its file, then free it; returns the file's path. */
@@ -118,8 +121,48 @@ describe('createFileLocks', () => {
     expect(await readdir(dir)).toHaveLength(1)
   })
 
+  it('puts back a lock that took the place of the stale one before it was moved aside', async () => {
+    const dir = await lockDir()
+    const path = await lockPath(dir, 'k')
+    await writeFile(path, 'half written')
+    const later = Date.now() + 2 * LOCK_TTL_MS
+    let calls = 0
+    // since, the first look, the look inside the takeover: there a live lock replaces the stale file.
+    const locks = createFileLocks(dir, {
+      now: () => {
+        calls += 1
+        if (calls === 3) {
+          rmSync(path)
+          writeFileSync(path, JSON.stringify({ key: 'k', pid: process.pid, token: 'newer' }))
+        }
+        return calls === 1 ? Date.now() : later
+      },
+    })
+    expect(await locks.acquire('k')).toBeUndefined()
+    expect(JSON.parse(await readFile(path, 'utf8')).token).toBe('newer')
+    expect(await readdir(dir)).toHaveLength(1)
+  })
+
+  it('goes on when the stale lock is gone by the time it is moved aside', async () => {
+    const dir = await lockDir()
+    const path = await lockPath(dir, 'k')
+    await writeFile(path, 'half written')
+    const later = Date.now() + 2 * LOCK_TTL_MS
+    let calls = 0
+    const locks = createFileLocks(dir, {
+      now: () => {
+        calls += 1
+        if (calls === 3) rmSync(path)
+        return calls === 1 ? Date.now() : later
+      },
+    })
+    expect(await locks.acquire('k')).toBeTypeOf('function')
+    expect(await readdir(dir)).toHaveLength(1)
+  })
+
   it('passes on a folder it cannot create', async () => {
-    const notADir = join(await mkdtemp(join(tmpdir(), 'steve-mcp-lock-')), 'file')
+    const notADir = join(await lockDir(), 'file')
+    await mkdir(join(notADir, '..'), { recursive: true })
     await writeFile(notADir, '')
     await expect(createFileLocks(notADir).acquire('k')).rejects.toThrow()
   })
