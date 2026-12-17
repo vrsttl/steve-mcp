@@ -1,5 +1,5 @@
 import * as fs from 'node:fs/promises'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,16 +10,15 @@ import { createFileLocks } from '../../src/order-lock.js'
 // File errors that do not depend on the runner's privileges are injected here.
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...real, open: vi.fn(real.open), readFile: vi.fn(real.readFile), lstat: vi.fn(real.lstat), rename: vi.fn(real.rename) }
+  return { ...real, writeFile: vi.fn(real.writeFile), readdir: vi.fn(real.readdir), rm: vi.fn(real.rm) }
 })
 
-const open = vi.mocked(fs.open)
-const readFile = vi.mocked(fs.readFile)
-const lstat = vi.mocked(fs.lstat)
-const rename = vi.mocked(fs.rename)
+const writeFile = vi.mocked(fs.writeFile)
+const readdirMock = vi.mocked(fs.readdir)
+const rmMock = vi.mocked(fs.rm)
 
 afterEach(() => {
-  for (const mock of [open, readFile, lstat, rename]) mock.mockReset()
+  for (const mock of [writeFile, readdirMock, rmMock]) mock.mockReset()
 })
 
 function errno(code: string): NodeJS.ErrnoException {
@@ -32,55 +31,29 @@ async function lockDir(): Promise<string> {
   return join(root, 'locks')
 }
 
-/** A folder holding one lock for "k" whose owner is gone, so the next acquire looks at it. */
-async function withStaleLock(): Promise<string> {
-  const dir = await lockDir()
-  const release = await createFileLocks(dir).acquire('k')
-  const [file] = await readdir(dir)
-  await release!()
-  await writeFile(join(dir, file), JSON.stringify({ key: 'k', pid: 2_147_483_646, token: 'dead' }))
-  return dir
-}
-
 describe('createFileLocks file errors', () => {
-  it('passes on an error other than an existing lock', async () => {
+  it('removes its own file when writing it fails, and passes the error on', async () => {
     const dir = await lockDir()
-    open.mockRejectedValueOnce(errno('EACCES'))
-    await expect(createFileLocks(dir).acquire('k')).rejects.toMatchObject({ code: 'EACCES' })
-  })
-
-  it('removes the file it created when writing the owner fails, and passes the error on', async () => {
-    const dir = await lockDir()
-    const realOpen = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
-    open.mockImplementationOnce(async (...args: Parameters<typeof realOpen>) => {
-      const handle = await realOpen(...args)
-      handle.writeFile = async () => {
-        throw errno('ENOSPC')
-      }
-      return handle
-    })
+    writeFile.mockRejectedValueOnce(errno('ENOSPC'))
     await expect(createFileLocks(dir).acquire('k')).rejects.toMatchObject({ code: 'ENOSPC' })
     expect(await readdir(dir)).toEqual([])
   })
 
-  it('never takes a lock it cannot read or look at for stale: the error is passed on', async () => {
-    const dir = await withStaleLock()
-    readFile.mockRejectedValueOnce(errno('EIO'))
+  it('removes its own file when the folder cannot be listed, and passes the error on', async () => {
+    const dir = await lockDir()
+    readdirMock.mockRejectedValueOnce(errno('EIO'))
     await expect(createFileLocks(dir).acquire('k')).rejects.toMatchObject({ code: 'EIO' })
-    lstat.mockRejectedValueOnce(errno('EIO'))
-    await expect(createFileLocks(dir).acquire('k')).rejects.toMatchObject({ code: 'EIO' })
-    rename.mockRejectedValueOnce(errno('EPERM'))
-    await expect(createFileLocks(dir).acquire('k')).rejects.toMatchObject({ code: 'EPERM' })
-    expect(await createFileLocks(dir).acquire('k')).toBeTypeOf('function')
+    expect(await readdir(dir)).toEqual([])
   })
 
-  it('treats a lock that is gone when it looks as stale, then looks again', async () => {
-    const dir = await withStaleLock()
-    const [file] = await readdir(dir)
-    await writeFile(join(dir, file), JSON.stringify({ key: 'k', pid: process.pid, token: 'live' }))
-    lstat.mockRejectedValueOnce(errno('ENOENT'))
-    // The look inside the takeover finds the live lock and leaves it.
-    expect(await createFileLocks(dir).acquire('k')).toBeUndefined()
-    expect(await readdir(dir)).toEqual([file])
+  it('removes its own file when a file of a gone process cannot be removed, and passes the error on', async () => {
+    const dir = await lockDir()
+    await fs.mkdir(dir, { recursive: true })
+    const { createHash } = await import('node:crypto')
+    const dead = `${createHash('sha256').update('k').digest('hex').slice(0, 32)}.2147483646.dead.lock`
+    await fs.writeFile(join(dir, dead), '')
+    rmMock.mockRejectedValueOnce(errno('EPERM'))
+    await expect(createFileLocks(dir).acquire('k')).rejects.toMatchObject({ code: 'EPERM' })
+    expect(await readdir(dir)).toEqual([dead])
   })
 })

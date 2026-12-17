@@ -752,7 +752,7 @@ describe('order_replace preview checks', () => {
     const h = writeHarness()
     const extra = (price?: Record<string, unknown>) => ({
       ...liveOrder,
-      orderItems: [...liveOrder.orderItems, { productNumber: 'flour-1kg', count: 1, canceledCount: 0, price }],
+      orderItems: [...liveOrder.orderItems, { productNumber: 'flour-1kg', title: 'Tipo 00 flour 1 kg', count: 1, canceledCount: 0, price }],
     })
     const input = { ...replaceInput, items: [{ productNumber: 'flour-1kg', count: 3 }] }
     orderBook({ 'ORD-100': extra({ value: 5, currencyCode: 'EUR', type: 'gross', vat: 10 }) })
@@ -769,6 +769,22 @@ describe('order_replace preview checks', () => {
     expect(errorOf(await h.run('order_replace', input)).message).toContain('(2.5 EUR gross (VAT 10%); (none))')
     orderBook({ 'ORD-100': extra({ value: 2.5, type: 'gross', vat: 10, currencyCode: 'EUR' }) })
     expect(resultOf(await h.run('order_replace', input)).details.items[0].price).toEqual({ value: 2.5, currencyCode: 'EUR', type: 'gross', vat: 10 })
+  })
+
+  it('asks for a title when the old lines of a product had different titles', async () => {
+    const h = writeHarness()
+    const price = { value: 2.5, currencyCode: 'EUR', type: 'gross', vat: 10 }
+    orderBook({
+      'ORD-100': { ...liveOrder, orderItems: [...liveOrder.orderItems, { productNumber: 'flour-1kg', title: 'Flour (gift)', count: 1, canceledCount: 0, price }] },
+    })
+    catalog()
+    const input = { ...replaceInput, items: [{ productNumber: 'flour-1kg', count: 3 }] }
+    expect(errorOf(await h.run('order_replace', input))).toMatchObject({
+      code: 'preflight_failed',
+      message: 'Order ORD-100 has flour-1kg on lines with different titles ("Tipo 00 flour 1 kg"; "Flour (gift)"). Give the title for flour-1kg in items.',
+    })
+    const given = resultOf(await h.run('order_replace', { ...input, items: [{ productNumber: 'flour-1kg', count: 3, title: 'Flour' }] }))
+    expect(given.details.items).toEqual([{ productNumber: 'flour-1kg', count: 3, title: 'Flour', price }])
   })
 
   it('checks the destination before anything is canceled, and takes new delivery costs', async () => {
@@ -966,7 +982,7 @@ describe('order_replace confirm', () => {
       // Not shown canceled: the details do not call it canceled.
       expect(error.details).not.toHaveProperty('canceledOrderNumber')
       expect(error.message).toBe(
-        `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; only once it shows canceled with every line of details.originalLines listed and all its units canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100: a canceled number is burned. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is numbered ORD-100-<suffix> and carries "[replaces order ORD-100]" in its notes; a replacement under another number is not found this way), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).`,
+        `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; only once it shows canceled with every line of details.originalLines listed with its ordered count and all its units canceled (its stock released; a bundle line, whose canceled count Steve leaves empty, counts through its component lines), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100: a canceled number is burned. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is listed there and carries "[replaces order ORD-100]" in its notes; a replacement under an unrelated number is not listed, so check by hand, in the Steve portal or the shop records, that none was made), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).`,
       )
       expect((error.details?.finishWith as { check?: string }).check).toBe(
         'order_create refuses a desired shipping date in the past: if 2099-03-01 has passed by then, leave desiredShippingDate out.',
@@ -991,7 +1007,7 @@ describe('order_replace confirm', () => {
       details: { stage: 'create', sourceOrderNumber: 'ORD-100', canceledOrderNumber: 'ORD-100', newOrderNumber: 'ORD-100-2', steveErrorCodes: ['DATA_INVALID'], finishWith },
     })
     expect(error.message).toBe(
-      'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled (its number is burned), but Steve refused to create ORD-100-2: Steve rejected the request (HTTP 400): DATA_INVALID: Invalid data. The customer has no live order now. Fix the cause and run order_create with details.finishWith.input (preview, then confirm). Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is numbered ORD-100-<suffix> and carries "[replaces order ORD-100]" in its notes; a replacement under another number is not found this way), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
+      'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled (its number is burned), but Steve refused to create ORD-100-2: Steve rejected the request (HTTP 400): DATA_INVALID: Invalid data. The customer has no live order now. Fix the cause and run order_create with details.finishWith.input (preview, then confirm). Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is listed there and carries "[replaces order ORD-100]" in its notes; a replacement under an unrelated number is not listed, so check by hand, in the Steve portal or the shop records, that none was made), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
     )
     expect(h.audit.map((e) => [e.step, e.target, e.outcome])).toEqual([
       ['cancel', 'ORD-100', 'ok'],
@@ -1044,7 +1060,7 @@ describe('order_replace confirm', () => {
     const error = errorOf(await h.run('order_replace', confirmOf(preview)))
     expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel', finishWith } })
     expect(error.message).toBe(
-      'REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ORD-100, so the new order ORD-100-2 was NOT created. Check ORD-100 with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line of details.originalLines listed and all its units canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is numbered ORD-100-<suffix> and carries "[replaces order ORD-100]" in its notes; a replacement under another number is not found this way), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
+      'REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ORD-100, so the new order ORD-100-2 was NOT created. Check ORD-100 with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line of details.originalLines listed with its ordered count and all its units canceled (its stock released; a bundle line, whose canceled count Steve leaves empty, counts through its component lines), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is listed there and carries "[replaces order ORD-100]" in its notes; a replacement under an unrelated number is not listed, so check by hand, in the Steve portal or the shop records, that none was made), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
     )
     expect(created).toHaveLength(0)
     expect(h.audit.map((e) => [e.step, e.outcome])).toEqual([
@@ -1103,7 +1119,7 @@ describe('order_replace confirm', () => {
       const error = errorOf(await again.h.run('order_replace', confirmOf(again.preview)))
       expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel_check', cancelChecks: 1, finishWith } })
       expect(error.message).toBe(
-        'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled, but part of it had shipped, so the new order ORD-100-2 was NOT created: a full copy would send shipped goods twice. Check ORD-100 with order_get and wait until every line of details.originalLines is listed with all its units canceled or delivered (canceled plus delivered equals ordered; only then is its stock released). Then create only what did not ship with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is numbered ORD-100-<suffix> and carries "[replaces order ORD-100]" in its notes; a replacement under another number is not found this way), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
+        'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled, but part of it had shipped, so the new order ORD-100-2 was NOT created: a full copy would send shipped goods twice. Check ORD-100 with order_get and wait until every line of details.originalLines is listed with its ordered count and all its units canceled or delivered (canceled plus delivered equals ordered; a bundle line, whose canceled count Steve leaves empty, counts through its component lines; only then is its stock released). Then create only what did not ship with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list (search "ORD-100-": one made by order_replace is listed there and carries "[replaces order ORD-100]" in its notes; a replacement under an unrelated number is not listed, so check by hand, in the Steve portal or the shop records, that none was made), and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
       )
       expect(created).toHaveLength(0)
       expect(again.h.audit.map((e) => [e.step, e.outcome])).toEqual([
