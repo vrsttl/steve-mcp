@@ -683,6 +683,16 @@ describe('order_replace preview checks', () => {
     )
   })
 
+  it('refuses a copied line count that order_create would not take', async () => {
+    const h = writeHarness()
+    const [flour, ...rest] = liveOrder.orderItems
+    orderBook({ 'ORD-100': { ...liveOrder, orderItems: [{ ...flour, count: 100_002 }, ...rest] } })
+    catalog()
+    const error = errorOf(await h.run('order_replace', replaceInput))
+    expect(error.code).toBe('preflight_failed')
+    expect(error.message).toContain('would not pass order_create (items.0.count)')
+  })
+
   it('asks for the items when the copied lines repeat a product', async () => {
     const h = writeHarness()
     const twice = { ...liveOrder, orderItems: [...liveOrder.orderItems, { productNumber: 'flour-1kg', count: 1, canceledCount: 0 }] }
