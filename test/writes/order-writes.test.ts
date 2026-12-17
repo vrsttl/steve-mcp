@@ -905,21 +905,27 @@ describe('order_replace confirm', () => {
     book.reads('ORD-100', {
       orderNumber: 'ORD-100',
       status: 'canceled',
-      orderItems: ['flour-1kg', 'tomato-400', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 })),
+      orderItems: [
+        ...['flour-1kg', 'tomato-400', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 })),
+        { title: 'line without a number', count: 1, canceledCount: 1 },
+      ],
     })
     expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({ replaced: true, cancelChecks: 1 })
   })
 
   it('does not take a canceled read-back that leaves out an open line as released', async () => {
-    const { h, book, preview } = await previewed()
-    cancels()
-    const created = posts()
-    book.reads('ORD-100', { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }] })
-    expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
-      code: 'replace_incomplete',
-      details: { stage: 'cancel_check', cancelChecks: 5 },
-    })
-    expect(created).toHaveLength(0)
+    const numbered = ['flour-1kg', 'tomato-400', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 }))
+    for (const orderItems of [[{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }], numbered]) {
+      const { h, book, preview } = await previewed()
+      cancels()
+      const created = posts()
+      book.reads('ORD-100', { orderNumber: 'ORD-100', status: 'canceled', orderItems })
+      expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+        code: 'replace_incomplete',
+        details: { stage: 'cancel_check', cancelChecks: 5 },
+      })
+      expect(created).toHaveLength(0)
+    }
   })
 
   it('does not take a canceled read-back without lines as released', async () => {
