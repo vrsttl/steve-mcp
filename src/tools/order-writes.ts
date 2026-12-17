@@ -87,14 +87,27 @@ function isCanceled(order: Order): boolean {
  * (or delivered). Steve's stock references do not name the order (sandbox,
  * 2026-12-17), so the per-line canceled count is the signal. A bundle line is
  * the one Steve marks with canceledCount null (spec: "null for bundles"); its
- * parts are their own lines. Any other line without a count is not released.
+ * parts are their own lines. Any other line without both counts, or an order
+ * without lines, is not released.
  */
 function reservationReleased(order: Order): boolean {
-  return (order.orderItems ?? []).every((item) => {
+  const items = order.orderItems ?? []
+  if (items.length === 0) return false
+  return items.every((item) => {
     if (item.canceledCount === null) return true
-    if (typeof item.canceledCount !== 'number') return false
-    return item.canceledCount + (item.deliveredCount ?? 0) >= (item.count ?? 0)
+    if (typeof item.canceledCount !== 'number' || typeof item.count !== 'number') return false
+    return item.canceledCount + (item.deliveredCount ?? 0) >= item.count
   })
+}
+
+/** The open units per product, as text, to see whether the lines changed between preview and confirm. */
+function openLines(order: Order): string {
+  const units = new Map<string, number>()
+  for (const item of order.orderItems ?? []) {
+    const key = String(item.productNumber)
+    units.set(key, (units.get(key) ?? 0) + (item.count ?? 0) - (item.canceledCount ?? 0))
+  }
+  return JSON.stringify([...units].sort(([a], [b]) => a.localeCompare(b)))
 }
 
 /** Something of the order shipped: a delivery, or a delivered unit on a line. */
@@ -473,6 +486,8 @@ interface ReplacePayload {
   body: OrderBody
   /** The order_create input that finishes the replacement by hand. */
   finishWith: OrderInput
+  /** The open lines of the old order at the preview (openLines). */
+  lines: string
 }
 
 function incomplete(
@@ -488,7 +503,14 @@ function incomplete(
       canceledOrderNumber: payload.orderNumber,
       newOrderNumber: payload.newOrderNumber,
       ...extra,
-      finishWith: { tool: 'order_create', input: { env: ctx.env, orderNumber: payload.newOrderNumber, ...payload.finishWith } },
+      finishWith: compact({
+        tool: 'order_create',
+        input: { env: ctx.env, orderNumber: payload.newOrderNumber, ...payload.finishWith },
+        check:
+          payload.finishWith.desiredShippingDate === undefined
+            ? undefined
+            : `order_create refuses a desired shipping date in the past: if ${payload.finishWith.desiredShippingDate} has passed by then, leave desiredShippingDate out.`,
+      }),
     },
   })
 }
@@ -571,7 +593,7 @@ export const orderReplace = defineWriteTool({
     }
     return {
       target: old,
-      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next } satisfies ReplacePayload,
+      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next, lines: openLines(original) } satisfies ReplacePayload,
       summary: [
         `Replace order ${old} (status ${status}) with the new order ${newOrderNumber}. On confirm: cancel ${old} (this cannot be undone, and ${old} can never be used again), wait until Steve shows it canceled with its stock released, then create ${newOrderNumber} and read it back.`,
         changes.length === 0 ? `No changes against ${old}.` : `Changes against ${old}:`,
@@ -605,6 +627,13 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
   const step = (name: string, target: string, outcome: Parameters<typeof auditEntry>[3]['outcome'], err?: unknown, code?: string) =>
     ctx.writeAudit(auditEntry(ctx, 'order_replace', write.confirmationId, { step: name, target, outcome, err, code }))
 
+  const date = payload.finishWith.desiredShippingDate
+  if (date !== undefined && date < viennaToday()) {
+    throw new ToolError(
+      'invalid_input',
+      `The desired shipping date ${date} has passed since the preview. Nothing was changed. Run the preview again; the copy leaves a past date out.`,
+    )
+  }
   // Nothing has changed yet: the old order must still be there and the new number free.
   const known = await takenNumbers(ctx, [old, newOrderNumber])
   const current = known.get(old)
@@ -627,6 +656,9 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       'steve_conflict',
       `Part of order ${old} shipped after the preview. Nothing was changed. A full copy would send shipped goods twice: check with order_get.`,
     )
+  }
+  if (openLines(current) !== payload.lines) {
+    throw new ToolError('steve_conflict', `The lines of order ${old} changed after the preview. Nothing was changed. Run the preview again.`)
   }
   try {
     const result = await ctx.steve.api.POST('/order/{orderNumber}/cancel', {

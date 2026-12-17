@@ -94,7 +94,7 @@ export const customerField = z
     email: z.email().max(255).optional().describe('Email (needed when the address is a parcel locker or pick-up point).'),
     phone: text(40, 'Phone in DIN 5008 form, for example +43 1 2345678.').optional(),
     gender: z.enum(['male', 'female', 'unknown']).optional().describe('Default unknown.'),
-    languageCode: z.string().regex(/^[a-z]{2}$/).optional().describe('Language for customer messages; Steve supports only "de" (the default).'),
+    languageCode: z.enum(['de']).optional().describe('Language for customer messages; Steve supports only "de" (the default).'),
     externalCustomerId: text(100, 'Your customer id (optional).').optional(),
   })
   .describe('Customer details; all optional.')

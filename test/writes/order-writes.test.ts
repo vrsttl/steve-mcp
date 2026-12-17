@@ -806,6 +806,9 @@ describe('order_replace confirm', () => {
       ['cancel', 'outcome_unknown'],
       [undefined, 'partial'],
     ])
+    const undated = await previewed({ ...liveOrder, desiredShippingDate: null })
+    cancels(() => json({}, 500))
+    expect(errorOf(await undated.h.run('order_replace', confirmOf(undated.preview))).details?.finishWith).not.toHaveProperty('check')
   })
 
   it('creates nothing when someone else canceled the order after the preview', async () => {
@@ -894,6 +897,11 @@ describe('order_replace confirm', () => {
       code: 'steve_conflict',
       message: 'The lines of order ORD-100 changed after the preview. Nothing was changed. Run the preview again.',
     })
+    for (const changed of [{ ...liveOrder, orderItems: undefined }, { ...liveOrder, orderItems: [{ ...first, count: undefined }, ...rest] }]) {
+      const again = await previewed()
+      again.book.orders.set('ORD-100', changed)
+      expect(errorOf(await again.h.run('order_replace', confirmOf(again.preview))).code).toBe('steve_conflict')
+    }
     expect(canceled).toHaveLength(0)
   })
 
