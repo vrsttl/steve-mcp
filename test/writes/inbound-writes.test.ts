@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { matchSupplier, normalizeSupplierName } from '../../src/tools/inbound-writes.js'
 import {
   activatedOvens,
+  ovensWithSuppliers,
   canceledDelivery,
   completedDelivery,
   conflict,
@@ -94,6 +95,14 @@ describe('inbound_delivery_create preview', () => {
     expect(preview.summary).toHaveLength(22)
     expect(preview.summary.at(-1)).toBe('- ... and 2 more lines')
     expect(preview.warnings).toEqual(['The expected date is in the past.'])
+  })
+
+  it('warns when Steve lists a product with another supplier', async () => {
+    const h = writeHarness()
+    readyToCreate(ovensWithSuppliers)
+    expect(resultOf(await h.run('inbound_delivery_create', createInput)).warnings).toEqual([
+      'Steve lists these products with another supplier, so it may refuse them for Effeuno S.r.l. (501) (PRODUCT_COULD_NOT_BE_ADDED_FOR_SUPPLIER): effeuno-n3 (supplier 495).',
+    ])
   })
 
   it('stops when the reference already exists', async () => {

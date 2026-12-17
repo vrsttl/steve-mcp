@@ -98,6 +98,7 @@ describe('product_draft_create preview', () => {
       { contentsWeightGram: 1.5 },
       { dimensions: { width: 1, height: 1 } },
       { supplierPurchasePriceEUR: undefined },
+      { listPriceEUR: undefined },
       { brandNumber: '' },
     ]
     for (const change of bad) {

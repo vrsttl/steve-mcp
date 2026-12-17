@@ -36,6 +36,12 @@ export const activatedOvens = [
   { productNumber: 'effeuno-p134h-509' },
 ]
 
+/** The same ovens, one set up at Steve with another supplier. */
+export const ovensWithSuppliers = [
+  { productNumber: 'effeuno-n3', productTitle: 'Effeuno N3', supplierNumber: '495' },
+  { productNumber: 'effeuno-p134h-509', supplierNumber: '501' },
+]
+
 export const createdInbound = {
   inboundDeliveryNumber: 'EFFEUNO-3458',
   inboundDeliveryName: '2 pallets, 4 ovens',
