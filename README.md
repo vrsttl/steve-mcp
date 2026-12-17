@@ -253,6 +253,35 @@ pnpm bundle          # steve-mcp.mcpb from mcpb/manifest.json (validated with mc
 
 The end-to-end test builds the bin, spawns it and talks MCP over stdio against a local stand-in for Steve. It points the server there with `STEVE_MCP_TEST_API_URL`, a test-only variable that only accepts plain `http` on `127.0.0.1` or `localhost`.
 
+## Releasing
+
+Releases publish from GitHub Actions through npm trusted publishing (OIDC): no npm token and no 2FA prompt. A pushed `vX.Y.Z` tag runs `.github/workflows/release.yml`, which type-checks, tests, builds, checks the versions, publishes to npm and attaches `steve-mcp.mcpb` to the GitHub release for the tag (created with generated notes if it does not exist).
+
+1. Bump the version in all three places: `package.json`, `mcpb/manifest.json` and `SERVER_VERSION` in `src/version.ts`.
+2. Open a PR and merge it.
+3. Tag the merge commit on `main` and push the tag:
+
+   ```bash
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+The workflow stops before publishing if the tag is not a plain `vX.Y.Z`, if any of the three versions differs from the tag, or if that version is already on npm (`node scripts/check-release-version.mjs vX.Y.Z` runs the first two checks locally).
+
+### One-time npmjs.com setup
+
+1. On npmjs.com open the `steve-mcp` package, then **Settings**, **Trusted Publisher**, **GitHub Actions**.
+2. Organization or user: `vrsttl`. Repository: `steve-mcp`. Workflow filename: `release.yml` (the file name only, not the path). Environment name: leave empty (the workflow uses no GitHub environment).
+3. Allow `npm publish` for this publisher (the workflow publishes directly; staged publishing is always allowed on top).
+4. Then, under **Settings**, **Publishing access**, choose **Require two-factor authentication and disallow tokens**. Trusted publishing keeps working, since it does not use tokens.
+
+The same publisher can be added from the CLI (npm 11.15.0+, account 2FA on): `npm trust github steve-mcp --repo vrsttl/steve-mcp --file release.yml --allow-publish`.
+
+Notes:
+
+- npm discards a new trusted publisher that has not published within 2 days, so set it up shortly before the first tagged release.
+- The workflow installs npm 11.5.1+ on Node 24 (trusted publishing needs npm 11.5.1 and Node 22.14.0 or newer) and only runs on GitHub-hosted runners.
+- npm adds a provenance attestation automatically, but only for a public repository; while `vrsttl/steve-mcp` is private, releases publish without provenance.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Attila Veres. "Steve" and "niceshops" are names of their respective owners; this project is unofficial and not affiliated with them.

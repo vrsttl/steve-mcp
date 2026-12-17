@@ -1,0 +1,93 @@
+name: Release
+
+# Publishes steve-mcp to npm through npm trusted publishing (OIDC): no npm token
+# and no 2FA prompt. npmjs.com must list this repository and this file
+# (release.yml) as the package's Trusted Publisher; see "Releasing" in README.md.
+on:
+  push:
+    tags: ['v*.*.*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  # Create the GitHub release and upload steve-mcp.mcpb to it.
+  contents: write
+  # Lets npm exchange a GitHub OIDC token for a short-lived publish token.
+  id-token: write
+  # @vrsttl/steve-api-client (dev dependency) is installed from GitHub Packages.
+  packages: read
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No registry-url: that would write an .npmrc carrying NODE_AUTH_TOKEN for
+      # registry.npmjs.org. No cache: a publishing job starts from a clean slate.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # Trusted publishing needs npm 11.5.1+ and Node 22.14.0+.
+      - name: Install npm with trusted publishing and enable pnpm
+        run: |
+          npm install -g npm@^11.5.1
+          npm --version
+          corepack enable
+          pnpm --version
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Type-check
+        run: pnpm typecheck
+
+      - name: Test with coverage
+        run: pnpm test:coverage
+
+      - name: Build the steve-mcp bin
+        run: pnpm build
+
+      - name: Tag, package.json, mcpb manifest and SERVER_VERSION agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/check-release-version.mjs "$TAG"
+
+      # Fails closed: an npm error (other than the package existing) stops the job.
+      - name: The version is not on npm yet
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          npm view steve-mcp versions --json --registry=https://registry.npmjs.org/ > "$RUNNER_TEMP/npm-versions.json"
+          node scripts/check-release-version.mjs "$TAG" --npm-versions "$RUNNER_TEMP/npm-versions.json"
+
+      # Built before publishing, so a broken bundle stops the release before npm has it.
+      - name: Build and validate the Claude Desktop bundle
+        run: pnpm bundle
+
+      # Unscoped package: the repo .npmrc only maps @vrsttl to GitHub Packages, and
+      # publishConfig plus --registry pin registry.npmjs.org. npm authenticates with
+      # the OIDC token and adds a provenance attestation when the repository is public.
+      - name: Publish to npm
+        run: npm publish --access public --registry=https://registry.npmjs.org/
+
+      - name: Attach steve-mcp.mcpb to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --generate-notes
+          fi
+          gh release upload "$TAG" steve-mcp.mcpb --clobber

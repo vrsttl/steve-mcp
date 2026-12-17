@@ -5,7 +5,7 @@ export default defineConfig({
     include: ['test/**/*.test.ts'],
     coverage: {
       provider: 'v8',
-      include: ['src/**/*.ts'],
+      include: ['src/**/*.ts', 'scripts/release-version.mjs'],
       reporter: ['text', 'lcov'],
       thresholds: { lines: 100, statements: 100, functions: 100, branches: 100 },
     },
