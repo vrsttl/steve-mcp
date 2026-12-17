@@ -46,7 +46,11 @@ describe('copyOrder', () => {
   it('copies what is still ordered and says what it leaves out', () => {
     expect(copyOrder(liveOrder, '2026-12-17')).toEqual({
       input: { ...replacementInput, orderNotes: 'Old note', deliveryAddress: { ...replacementInput.deliveryAddress, zipCode: '4220' } },
-      leftOut: ['the "sticker" line (Steve adds it to every order by itself)', 'the delivery cost "Incomplete price" (its price is incomplete)'],
+      leftOut: [
+        'the "sticker" line (Steve adds it to every order by itself)',
+        'the line "line without a number" x 1 (it has no product number)',
+        'the delivery cost "Incomplete price" (its price is incomplete)',
+      ],
     })
   })
 

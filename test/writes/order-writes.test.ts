@@ -465,7 +465,7 @@ describe('order_cancel', () => {
       ],
       [
         { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'a', count: 2, canceledCount: 2 }] },
-        { verified: true, stockReleased: true },
+        { verified: false, stockReleased: false },
       ],
       [json({}, 500), { verified: false, message: 'Steve accepted the cancel, but reading the order back failed. Check with order_get.' }],
       [json(notFound, 404), { verified: false, message: expect.stringContaining('reading the order back failed') }],
@@ -502,7 +502,7 @@ describe('order_replace preview', () => {
         '- Delivery address, postal code: "4220" -> "4080"',
         '- Order notes: "Old note" -> "Postal code corrected, replaces ORD-100."',
         'Everything else is copied from ORD-100: ship to Wien, AT, 2 line(s), 3 units.',
-        'Not copied: the "sticker" line (Steve adds it to every order by itself); the delivery cost "Incomplete price" (its price is incomplete).',
+        'Not copied: the "sticker" line (Steve adds it to every order by itself); the line "line without a number" x 1 (it has no product number); the delivery cost "Incomplete price" (its price is incomplete).',
       ],
       details: {
         orderNumber: 'ORD-100-2',
@@ -669,6 +669,18 @@ describe('order_replace preview checks', () => {
     catalog()
     const preview = resultOf(await h.run('order_replace', { ...replaceInput, deliveryAddress: { nameLine2: null } }))
     expect(preview.details.shipTo).not.toHaveProperty('nameLine2')
+  })
+
+  it('refuses a copy that order_create would not take', async () => {
+    const h = writeHarness()
+    const noZip = { ...liveOrder, customer: { ...liveOrder.customer, invoiceAddress: { street: 'Rechnungsweg 2', city: 'Wien', countryCode: 'AT' } } }
+    orderBook({ 'ORD-100': noZip })
+    catalog()
+    const error = errorOf(await h.run('order_replace', replaceInput))
+    expect(error.code).toBe('preflight_failed')
+    expect(error.message).toBe(
+      'The copy of order ORD-100 would not pass order_create (customer.invoiceAddress.zipCode). Nothing was changed. Fix the order data or give the missing fields.',
+    )
   })
 
   it('asks for the items when the copied lines repeat a product', async () => {
@@ -1007,6 +1019,32 @@ describe('order_replace confirm', () => {
       expect(errorOf(await again.h.run('order_replace', confirmOf(again.preview))).code).toBe('steve_conflict')
     }
     expect(canceled).toHaveLength(0)
+  })
+
+  it('creates nothing when a product can no longer be ordered', async () => {
+    const { h, preview } = await previewed()
+    const canceled = cancels()
+    catalog(discontinuedProducts)
+    const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+    expect(error.code).toBe('preflight_failed')
+    expect(error.message).toContain('flour-1kg')
+    expect(canceled).toHaveLength(0)
+  })
+
+  it('keeps order_create off a number a running replacement will use', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-100': liveOrder })
+    catalog()
+    const replace = resultOf(await h.run('order_replace', replaceInput))
+    const create = resultOf(await h.run('order_create', { ...createInput, orderNumber: 'ORD-100-2' }))
+    cancels()
+    posts(() => json(replacementOrder, 201))
+    const [replaced, created] = await Promise.all([h.run('order_replace', confirmOf(replace)), h.run('order_create', confirmOf(create))])
+    expect(replaced.ok).toBe(true)
+    expect(errorOf(created)).toMatchObject({
+      code: 'steve_conflict',
+      message: 'A replacement running in this app is about to create order ORD-100-2. Nothing was sent. Check with order_get.',
+    })
   })
 
   it('creates nothing when Steve no longer allows the cancel', async () => {
