@@ -277,7 +277,12 @@ export function copyOrder(order: OrderLike & Raw, today: string): CopiedOrder {
   const costs = Array.isArray(raw.deliveryCosts)
     ? (raw.deliveryCosts as Raw[]).flatMap((cost) => {
         const price = readPrice(cost)
-        return price === undefined ? [] : [withoutEmpty({ ...price, title: str(cost.title) })]
+        const title = str(cost.title)
+        if (price === undefined) {
+          leftOut.push(`the delivery cost ${title === undefined ? 'without a title' : `"${title}"`} (its price is incomplete)`)
+          return []
+        }
+        return [withoutEmpty({ ...price, title })]
       })
     : []
   const options = (raw.options ?? {}) as Raw

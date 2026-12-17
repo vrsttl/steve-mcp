@@ -25,7 +25,10 @@ function inboundReferenceField() {
 
 /** Today's date (YYYY-MM-DD) in Austria, where the warehouse is. */
 export function viennaToday(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(new Date())
+  // Built from parts with en-US (present in small-icu builds), not from a locale's date pattern.
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value
+  return `${part('year')}-${part('month')}-${part('day')}`
 }
 
 /** Query parameter names whose values look like secrets. */

@@ -100,14 +100,30 @@ function reservationReleased(order: Order): boolean {
   })
 }
 
-/** The open units per product, as text, to see whether the lines changed between preview and confirm. */
-function openLines(order: Order): string {
+/** Product numbers with open units: the lines a canceled read-back must show as released. */
+function openProducts(order: Order): string[] {
+  return [...openUnits(order)].filter(([productNumber, units]) => productNumber !== '' && units > 0).map(([productNumber]) => productNumber)
+}
+
+/** Canceled with its stock released, and every line open at the preview still listed. */
+function releasedSince(order: Order, open: readonly string[]): boolean {
+  const listed = new Set((order.orderItems ?? []).map((item) => item.productNumber))
+  return reservationReleased(order) && open.every((productNumber) => listed.has(productNumber))
+}
+
+/** Open units per product number ('' for lines without one). */
+function openUnits(order: Order): Map<string, number> {
   const units = new Map<string, number>()
   for (const item of order.orderItems ?? []) {
-    const key = String(item.productNumber)
+    const key = item.productNumber ?? ''
     units.set(key, (units.get(key) ?? 0) + (item.count ?? 0) - (item.canceledCount ?? 0))
   }
-  return JSON.stringify([...units].sort(([a], [b]) => a.localeCompare(b)))
+  return units
+}
+
+/** The open units per product, as text, to see whether the lines changed between preview and confirm. */
+function openLines(order: Order): string {
+  return JSON.stringify([...openUnits(order)].sort(([a], [b]) => a.localeCompare(b)))
 }
 
 /** Something of the order shipped: a delivery, or a delivered unit on a line. */
@@ -493,6 +509,8 @@ interface ReplacePayload {
   body: OrderBody
   /** The order_create input that finishes the replacement by hand. */
   finishWith: OrderInput
+  /** Product numbers open at the preview (openProducts). */
+  open: string[]
   /** The open lines of the old order at the preview (openLines). */
   lines: string
 }
@@ -602,7 +620,7 @@ export const orderReplace = defineWriteTool({
     }
     return {
       target: old,
-      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next, lines: openLines(original) } satisfies ReplacePayload,
+      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next, lines: openLines(original), open: openProducts(original) } satisfies ReplacePayload,
       summary: [
         `Replace order ${old} (status ${status}) with the new order ${newOrderNumber}. On confirm: cancel ${old} (this cannot be undone, and ${old} can never be used again), wait until Steve shows it canceled with its stock released, then create ${newOrderNumber} and read it back.`,
         changes.length === 0 ? `No changes against ${old}.` : `Changes against ${old}:`,
@@ -690,7 +708,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel',
-      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}.`,
+      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}.`,
     )
   }
   await step('cancel', old, 'ok')
@@ -701,7 +719,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
     if (checks > 0) await ctx.sleep(CANCEL_CHECK_DELAY_MS)
     checks += 1
     checked = await readOrder(ctx, old).catch(() => undefined)
-    if (checked !== undefined && isCanceled(checked) && (hasShipped(checked) || reservationReleased(checked))) break
+    if (checked !== undefined && isCanceled(checked) && (hasShipped(checked) || releasedSince(checked, payload.open))) break
   }
   if (checked !== undefined && isCanceled(checked) && hasShipped(checked)) {
     await step('cancel_check', old, 'partial', undefined, 'replace_incomplete')
@@ -713,7 +731,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       { cancelChecks: checks },
     )
   }
-  const done = checked !== undefined && isCanceled(checked) && reservationReleased(checked)
+  const done = checked !== undefined && isCanceled(checked) && releasedSince(checked, payload.open)
   if (!done) {
     await step('cancel_check', old, 'partial', undefined, 'replace_incomplete')
     const seen =
