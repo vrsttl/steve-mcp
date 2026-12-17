@@ -9,6 +9,7 @@ import { SteveValidationError } from '@vrsttl/steve-api-client'
 import { z } from 'zod'
 
 import { ToolError, steveErrorCodes, toToolError } from '../errors.js'
+import { errorKind } from '../logger.js'
 import { compact, requireData, rowsOf } from './common.js'
 import type { ToolContext } from './define.js'
 import { pathReferenceField } from './draft-writes.js'
@@ -17,6 +18,7 @@ import {
   ORDER_NUMBER_MAX_LENGTH,
   addressShape,
   buildOrderBody,
+  customerField,
   copyOrder,
   deliveryServiceField,
   describeChanges,
@@ -171,7 +173,12 @@ async function withLocks<T>(ctx: ToolContext, locks: readonly Lock[], run: () =>
     }
     return await run()
   } finally {
-    for (const release of releases.reverse()) await release()
+    // A lock that will not go away must not hide what the write did: report it and go on.
+    for (const release of releases.reverse()) {
+      await release().catch((err: unknown) => {
+        console.warn(JSON.stringify({ level: 'warn', event: 'order_lock.release_failed', errorKind: errorKind(err) }))
+      })
+    }
   }
 }
 
@@ -183,15 +190,25 @@ function replacementMarker(orderNumber: string): string {
 }
 
 /**
- * Live orders that look like a replacement of `old`: numbered <old>-<anything>,
- * or carrying the marker in their notes. Steve's order search matches parts of
- * order numbers (not notes), so it searches the number, and for a number in a
- * series (X-2) also its base, where a sibling replacement (X-3) is listed.
+ * What to search for the replacements of `old`: "<old>-", and for a number in a
+ * series (X-2) also "<base>-", where a sibling replacement (X-3) is listed.
+ * Steve's order search matches parts of order numbers (not notes) and needs at
+ * least 2 characters, which a term ending in "-" always has.
  */
-async function findReplacements(ctx: ToolContext, old: string, skip: readonly string[]): Promise<Order[]> {
+function searchTerms(old: string): string[] {
   const chain = /^(.+)-(\d{1,2})$/.exec(old)
-  // Steve searches only terms of at least 2 characters.
-  const terms = [old, ...(chain === null ? [] : [chain[1]])].filter((term) => term.length >= 2)
+  return [`${old}-`, ...(chain === null ? [] : [`${chain[1]}-`])]
+}
+
+function quotedTerms(old: string): string {
+  return searchTerms(old)
+    .map((term) => `"${term}"`)
+    .join(' and ')
+}
+
+/** Live orders that look like a replacement of `old`: numbered <old>-<anything>, or carrying the marker in their notes. */
+async function findReplacements(ctx: ToolContext, old: string, skip: readonly string[]): Promise<Order[]> {
+  const terms = searchTerms(old)
   const marker = replacementMarker(old)
   const found = new Map<string, Order>()
   for (const term of terms) {
@@ -596,6 +613,12 @@ async function freeSuffix(ctx: ToolContext, base: string, extra: string[]) {
  * (X-2 is followed by X-3) when Steve has the base order.
  */
 async function nextOrderNumber(ctx: ToolContext, original: string, suffix: string | undefined): Promise<string> {
+  if (original.length + 2 > ORDER_NUMBER_MAX_LENGTH) {
+    throw new ToolError(
+      'preflight_failed',
+      `Order ${original} has ${original.length} characters, so a replacement number (${original}-<suffix>) would be longer than ${ORDER_NUMBER_MAX_LENGTH} characters. order_replace cannot replace it.`,
+    )
+  }
   if (suffix !== undefined) {
     const candidate = `${original}-${suffix}`
     if (candidate.length > ORDER_NUMBER_MAX_LENGTH) {
@@ -674,7 +697,7 @@ function incomplete(
   extra: Record<string, unknown> = {},
 ): ToolError {
   const old = payload.orderNumber
-  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list (search "${old}": a replacement is numbered ${old}-<suffix> and its notes carry "${replacementMarker(old)}"), and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
+  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list (search ${quotedTerms(old)}; a replacement is numbered ${old}-<suffix> or carries "${replacementMarker(old)}" in its notes), and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
   return new ToolError('replace_incomplete', message + recovery, {
     details: {
       stage,
@@ -709,6 +732,7 @@ export const orderReplace = defineWriteTool({
     deliveryAddress: addressPatch.optional(),
     items: itemsField('All lines of the new order (replaces the old lines; prices are kept for products that stay).').optional(),
     deliveryService: deliveryServiceField.optional(),
+    phone: customerField.shape.phone.describe('Customer phone for the new order (replaces the copied one), for example where the new country requires one.'),
     deliveryCosts: orderBodyShape.deliveryCosts.describe(
       'Delivery costs for the new order (replace the copied ones); a customs country needs them.',
     ),
@@ -764,6 +788,7 @@ export const orderReplace = defineWriteTool({
     }
     if (input.deliveryService !== undefined) merged.deliveryService = input.deliveryService
     if (input.deliveryCosts !== undefined) merged.deliveryCosts = input.deliveryCosts
+    if (input.phone !== undefined) merged.customer = { ...merged.customer, phone: input.phone }
     const address = replaceAddress.safeParse(merged.deliveryAddress)
     if (!address.success) {
       const fields = [...new Set(address.error.issues.map((issue) => String(issue.path[0])))]
@@ -871,7 +896,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
     )
   }
 
-  const lookFirst = `Look for a replacement with order_list (search "${old}") before you create one with order_create.`
+  const lookFirst = `Look for a replacement with order_list (search ${quotedTerms(old)}) before you create one with order_create.`
   if (isCanceled(current)) {
     throw new ToolError('steve_conflict', `Order ${old} was canceled after the preview (perhaps by another replacement). Nothing was changed. ${lookFirst}`)
   }
@@ -980,7 +1005,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       error.code === 'steve_outcome_unknown'
         ? `${lead} Steve did not confirm whether ${newOrderNumber} was created. Check with order_get ${newOrderNumber} first. Only if it does not exist, create it with order_create and details.finishWith.input.`
         : error.code === 'already_exists'
-          ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith.input and another orderNumber that starts with ${old}- (never ${old}).`
+          ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check ${newOrderNumber} with order_get (a new order can take a few minutes to appear). Use another number only once order_get shows ${newOrderNumber} is not this replacement (its notes do not carry "${replacementMarker(old)}"): then run order_create with details.finishWith.input and a number that starts with ${old}- (never ${old}).`
           : `${lead} Steve refused to create ${newOrderNumber}: ${toToolError(err).message} The customer has no live order now. Fix the cause and run order_create with details.finishWith.input (preview, then confirm). Never re-create under ${old}.`
     throw incomplete(ctx, payload, 'create', message, compact({ steveErrorCodes: steveErrorCodes(err) }))
   }

@@ -349,7 +349,12 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
   for (const key of DELIVERY_KEYS) {
     if (a[key] !== b[key]) lines.push(`Delivery address, ${ADDRESS_LABELS[key]}: ${shown(a[key])} -> ${shown(b[key])}`)
   }
-  const old = new Map(before.items.map((i) => [i.productNumber, i]))
+  // Repeated lines of a product (a copied order) count together; price and title are the first line's.
+  const old = new Map<string, ItemInput>()
+  for (const item of before.items) {
+    const was = old.get(item.productNumber)
+    old.set(item.productNumber, was === undefined ? item : { ...was, count: was.count + item.count })
+  }
   const next = new Map(after.items.map((i) => [i.productNumber, i]))
   for (const [productNumber, item] of next) {
     const was = old.get(productNumber)
@@ -368,6 +373,9 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
   }
   if (costsText(before.deliveryCosts) !== costsText(after.deliveryCosts)) {
     lines.push(`Delivery costs: ${costsText(before.deliveryCosts)} -> ${costsText(after.deliveryCosts)}`)
+  }
+  if (before.customer?.phone !== after.customer?.phone) {
+    lines.push(`Customer phone: ${shown(before.customer?.phone)} -> ${shown(after.customer?.phone)}`)
   }
   if (before.orderNotes !== after.orderNotes) lines.push(`Order notes: ${shown(before.orderNotes)} -> ${shown(after.orderNotes)}`)
   return lines

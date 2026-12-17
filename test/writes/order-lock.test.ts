@@ -107,13 +107,14 @@ describe('createFileLocks', () => {
   it('looks again inside the takeover and backs off when the lock is no longer stale', async () => {
     const dir = await lockDir()
     const path = await lockPath(dir, 'k')
-    await writeFile(path, 'half written')
+    // Valid JSON without an owner reads like a half-written file.
+    await writeFile(path, '{"key":"k"}')
     const start = Date.now()
     // since, the first look (stale), the look inside the takeover (fresh again).
     const clock = [start, start + 2 * LOCK_TTL_MS, start]
     const locks = createFileLocks(dir, { now: () => clock.shift() ?? start })
     expect(await locks.acquire('k')).toBeUndefined()
-    expect(await readFile(path, 'utf8')).toBe('half written')
+    expect(await readFile(path, 'utf8')).toBe('{"key":"k"}')
     expect(await readdir(dir)).toHaveLength(1)
   })
 
