@@ -27,6 +27,7 @@ import {
   supplierList,
 } from './drafts.js'
 import { inboundDeliveryGet, inboundDeliveryList } from './inbound.js'
+import { inboundDeliveryCancel, inboundDeliveryCreate, inboundTrackingUrlAdd } from './inbound-writes.js'
 import { productSetMinStock } from './min-stock.js'
 import { orderGet, orderList } from './orders.js'
 import { productGet, productJournal, productList } from './products.js'
@@ -60,6 +61,9 @@ export const TOOLS: readonly ToolDefinition[] = [
   productSetMinStock,
   productDraftCreate,
   productDraftDelete,
+  inboundDeliveryCreate,
+  inboundDeliveryCancel,
+  inboundTrackingUrlAdd,
 ]
 
 export function findTool(name: string, tools: readonly ToolDefinition[] = TOOLS): ToolDefinition | undefined {

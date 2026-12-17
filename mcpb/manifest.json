@@ -144,6 +144,18 @@
     {
       "name": "product_draft_delete",
       "description": "Delete a product draft"
+    },
+    {
+      "name": "inbound_delivery_create",
+      "description": "Announce an incoming delivery"
+    },
+    {
+      "name": "inbound_delivery_cancel",
+      "description": "Cancel an incoming delivery"
+    },
+    {
+      "name": "inbound_tracking_url_add",
+      "description": "Add a tracking link to an incoming delivery"
     }
   ],
   "compatibility": {
