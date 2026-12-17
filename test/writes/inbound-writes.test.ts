@@ -46,6 +46,7 @@ describe('matchSupplier', () => {
     })
     expect(matchSupplier(suppliers, 'Nobody')).toEqual({ found: false, candidates: [] })
     expect(matchSupplier(suppliers, 'GmbH')).toEqual({ found: false, candidates: [] })
+    expect(matchSupplier(suppliers, ', GmbH')).toEqual({ found: false, candidates: [] })
     expect(matchSupplier([{ supplierNumber: '1', name: 'A' }, { supplierNumber: '2', name: 'a' }], 'a')).toMatchObject({
       found: false,
       candidates: [{ supplierNumber: '1' }, { supplierNumber: '2' }],
