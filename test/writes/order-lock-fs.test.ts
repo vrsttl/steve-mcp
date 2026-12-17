@@ -31,17 +31,39 @@ async function lockDir(): Promise<string> {
   return join(root, 'locks')
 }
 
-/** Holds the next folder listing until the returned function is called. */
-function holdNextListing(): () => void {
+/**
+ * Holds the next `count` folder listings. `reached` settles once every one of them has
+ * reached the listing; after `open()`, each reads the folder and returns only when all
+ * of them have read it, so no contender acts on its listing before the others have listed.
+ */
+function holdListings(count: number): { reached: Promise<void>; open: () => void } {
   let open!: () => void
   const gate = new Promise<void>((resolve) => {
     open = resolve
   })
-  readdirMock.mockImplementationOnce((async (dir: string) => {
-    await gate
-    return filesIn(dir)
-  }) as unknown as typeof fs.readdir)
-  return open
+  let arrived = 0
+  let allArrived!: () => void
+  const reached = new Promise<void>((resolve) => {
+    allArrived = resolve
+  })
+  let listed = 0
+  let allListed!: () => void
+  const read = new Promise<void>((resolve) => {
+    allListed = resolve
+  })
+  for (let i = 0; i < count; i += 1) {
+    readdirMock.mockImplementationOnce((async (dir: string) => {
+      arrived += 1
+      if (arrived === count) allArrived()
+      await gate
+      const files = await filesIn(dir)
+      listed += 1
+      if (listed === count) allListed()
+      await read
+      return files
+    }) as unknown as typeof fs.readdir)
+  }
+  return { reached, open }
 }
 
 /** The folder as it is, without going through the mocked listing. */
@@ -60,12 +82,12 @@ async function withGoneHolder(): Promise<string> {
 describe('createFileLocks with two contenders over a gone holder', () => {
   it('lets the first lister win when the second lists after it', async () => {
     const dir = await withGoneHolder()
-    const release = holdNextListing()
+    const held = holdListings(1)
     const first = createFileLocks(dir).acquire('k')
-    // The second writes and lists while the first waits to list: it sees the first and backs off.
-    await vi.waitFor(async () => expect(await filesIn(dir)).toHaveLength(2))
+    // The first has written its file and waits at the listing; the second lists now, sees it and backs off.
+    await held.reached
     const second = await createFileLocks(dir).acquire('k')
-    release()
+    held.open()
     const won = [await first, second].filter((r) => r !== undefined)
     expect(second).toBeUndefined()
     expect(won).toHaveLength(1)
@@ -74,12 +96,11 @@ describe('createFileLocks with two contenders over a gone holder', () => {
 
   it('lets neither win when both have written before either lists', async () => {
     const dir = await withGoneHolder()
-    const releaseFirst = holdNextListing()
-    const releaseSecond = holdNextListing()
+    const held = holdListings(2)
     const both = [createFileLocks(dir).acquire('k'), createFileLocks(dir).acquire('k')]
-    await vi.waitFor(async () => expect(await filesIn(dir)).toHaveLength(3))
-    releaseFirst()
-    releaseSecond()
+    // Both have written their files and wait at the listing; both listings are read before either acts.
+    await held.reached
+    held.open()
     expect(await Promise.all(both)).toEqual([undefined, undefined])
     expect(await readdir(dir)).toEqual([])
   })
