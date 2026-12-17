@@ -43,6 +43,9 @@ const WRITE_TOOLS = [
   'inbound_delivery_create',
   'inbound_delivery_cancel',
   'inbound_tracking_url_add',
+  'order_create',
+  'order_cancel',
+  'order_replace',
 ]
 
 describe('TOOLS', () => {

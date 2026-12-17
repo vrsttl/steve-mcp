@@ -153,6 +153,8 @@ export interface WriteHarnessOptions {
 export function writeHarness(opts: WriteHarnessOptions = {}) {
   const confirmations = createConfirmationStore(opts.now)
   const audit: WriteAuditEntry[] = []
+  /** Waits a tool asked for (no real waiting in tests). */
+  const sleeps: number[] = []
   const budget = createBudgetTracker()
   const tenant = opts.tenant ?? sandboxOnlyTenant
   const run = (name: string, input: unknown) =>
@@ -167,6 +169,9 @@ export function writeHarness(opts: WriteHarnessOptions = {}) {
         writeAudit: async (entry) => {
           audit.push(entry)
         },
+        sleep: async (ms) => {
+          sleeps.push(ms)
+        },
       },
       opts.tools ?? TOOLS,
     )
@@ -176,5 +181,5 @@ export function writeHarness(opts: WriteHarnessOptions = {}) {
     if (typeof preview.confirmation_id !== 'string') throw new Error(`no confirmation_id: ${JSON.stringify(preview)}`)
     return run(name, { env: input.env, confirmation_id: preview.confirmation_id })
   }
-  return { confirmations, audit, budget, tenantId: tenant.tenantId, run, previewAndConfirm }
+  return { confirmations, audit, sleeps, budget, tenantId: tenant.tenantId, run, previewAndConfirm }
 }

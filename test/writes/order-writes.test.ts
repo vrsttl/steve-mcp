@@ -1,0 +1,834 @@
+import { describe, expect, it } from 'vitest'
+
+import { CANCEL_CHECKS, CANCEL_CHECK_DELAY_MS } from '../../src/tools/order-writes.js'
+import {
+  bareOrder,
+  canceledHoldingStock,
+  canceledLiveOrder,
+  conflict,
+  createBody,
+  createInput,
+  createdOrder,
+  discontinuedProducts,
+  liveOrder,
+  longStreetAddress,
+  notFound,
+  products,
+  replaceInput,
+  replacementInput,
+  replacementOrder,
+  services,
+  shortProducts,
+} from '../fixtures/order-writes.fixture.js'
+import { collection, errorOf, json, query, resultOf, steveRoute, useMsw, writeHarness } from '../helpers/steve.js'
+
+useMsw()
+
+type Answer = Record<string, unknown> | Response
+
+/**
+ * A stand-in Steve order book: GET /order (by number), GET /order/{n} (queued
+ * answers first, then the book), POST create and cancel as given.
+ */
+function orderBook(book: Record<string, Record<string, unknown>>) {
+  const orders = new Map(Object.entries(book))
+  const queued = new Map<string, Answer[]>()
+  const lists = steveRoute('get', '/order', ({ url }) => {
+    const wanted = (url.searchParams.get('filter[orderNumber]') ?? '').split(',')
+    const pageSize = Number(url.searchParams.get('pageSize'))
+    const page = Number(url.searchParams.get('page'))
+    const rows = wanted.flatMap((n) => (orders.has(n) ? [{ ...orders.get(n), orderNumber: n }] : []))
+    return json(collection(rows.slice((page - 1) * pageSize, page * pageSize)))
+  })
+  const gets = steveRoute('get', '/order/:orderNumber', ({ url }) => {
+    const number = decodeURIComponent(url.pathname.split('/').pop() as string)
+    const queue = queued.get(number)
+    if (queue !== undefined && queue.length > 0) {
+      const answer = queue.length > 1 ? queue.shift()! : queue[0]
+      return answer instanceof Response ? answer.clone() : json(answer)
+    }
+    return orders.has(number) ? json(orders.get(number)) : json(notFound, 404)
+  })
+  /** GET /order/{n} answers, in order; the last one repeats. */
+  const reads = (number: string, ...answers: Answer[]) => queued.set(number, answers)
+  return { orders, lists, gets, reads }
+}
+
+function catalog(rows: unknown[] = products) {
+  return steveRoute('get', '/product', () => json(collection(rows)))
+}
+
+function posts(respond: (number: string) => Response = () => json(createdOrder, 201)) {
+  return steveRoute('post', '/order/:orderNumber', ({ url }) => respond(url.pathname.split('/').pop() as string))
+}
+
+function cancels(respond: () => Response = () => json(canceledLiveOrder)) {
+  return steveRoute('post', '/order/:orderNumber/cancel', () => respond())
+}
+
+const confirmOf = (preview: { confirmation_id: string }) => ({ env: 'sandbox', confirmation_id: preview.confirmation_id })
+
+describe('order_create', () => {
+  it('checks the number and the products, shows the order, then creates it and reads it back', async () => {
+    const h = writeHarness()
+    const book = orderBook({})
+    const productPages = catalog()
+    const created = posts()
+    book.reads('MCPTEST-1', createdOrder)
+    const preview = resultOf(await h.run('order_create', createInput))
+    expect(query(book.lists[0].url)['filter[orderNumber]']).toBe('MCPTEST-1')
+    expect(query(productPages[0].url)).toMatchObject({
+      'filter[productNumber]': 'flour-1kg,tomato-400',
+      'filter[productStatus]': '_all',
+      'filter[shopCode]': 'SBSHOP',
+    })
+    expect(preview).toMatchObject({
+      changes: true,
+      target: 'MCPTEST-1',
+      summary: [
+        'Create order MCPTEST-1 to Wien, AT: 2 line(s), 3 units.',
+        '- flour-1kg (Tipo 00 flour 1 kg): 2',
+        '- tomato-400: 1',
+        'Order notes: "Please call before delivery."',
+      ],
+      details: { orderNumber: 'MCPTEST-1', shipTo: createInput.deliveryAddress, items: createInput.items },
+    })
+    expect(preview).not.toHaveProperty('warnings')
+    expect(created).toHaveLength(0)
+    const done = resultOf(await h.run('order_create', confirmOf(preview)))
+    expect(created.map((p) => [p.url.pathname, p.body])).toEqual([['/v2/order/MCPTEST-1', createBody]])
+    expect(done).toEqual({
+      mode: 'confirm',
+      done: true,
+      target: 'MCPTEST-1',
+      created: true,
+      orderNumber: 'MCPTEST-1',
+      verified: true,
+      order: { orderNumber: 'MCPTEST-1', status: 'examination', lines: 3, units: 4, deliveries: 0 },
+      orderNotesSet: true,
+      deliveryService: 'post_at',
+      message: 'Order MCPTEST-1 is at Steve with status examination.',
+    })
+    expect(h.audit).toEqual([expect.objectContaining({ tool: 'order_create', target: 'MCPTEST-1', outcome: 'ok' })])
+    expect(h.audit[0]).not.toHaveProperty('step')
+  })
+
+  it('fits a long street, says so, and sends the fitted address', async () => {
+    const h = writeHarness()
+    orderBook({})
+    catalog()
+    const created = posts()
+    const preview = resultOf(
+      await h.run('order_create', { ...createInput, deliveryAddress: longStreetAddress, orderNotes: undefined, customer: undefined }),
+    )
+    const fitted = {
+      ...longStreetAddress,
+      street: 'Beispielgasse',
+      streetNumber: '17',
+      nameLine2: 'c/o Musterfirma, Stiege 3, Tür 4, Hinterhaus',
+    }
+    expect(preview.details.shipTo).toEqual(fitted)
+    expect(preview.warnings).toEqual([
+      'The street line is longer than Steve allows (35 characters), so it was fitted: street "Beispielgasse", house number "17", moved to the second label line: "Stiege 3, Tür 4, Hinterhaus". Check it before you confirm.',
+    ])
+    const done = resultOf(await h.run('order_create', confirmOf(preview)))
+    expect(created[0].body).toMatchObject({ customer: { gender: 'unknown', languageCode: 'de', deliveryAddress: fitted } })
+    expect(created[0].body).not.toHaveProperty('orderNotes')
+    expect(done).not.toHaveProperty('orderNotesSet')
+  })
+
+  it('refuses a number Steve already has, in any status', async () => {
+    const h = writeHarness()
+    orderBook({ 'MCPTEST-1': { orderNumber: 'MCPTEST-1', status: 'canceled' } })
+    const productPages = catalog()
+    const error = errorOf(await h.run('order_create', createInput))
+    expect(error).toMatchObject({ code: 'already_exists' })
+    expect(error.message).toBe(
+      'Steve already has an order "MCPTEST-1" (status canceled). Order numbers are unique and a canceled one is burned: choose another number, or look at it with order_get.',
+    )
+    expect(productPages).toHaveLength(0)
+    orderBook({ 'MCPTEST-1': { orderNumber: 'MCPTEST-1' } })
+    expect(errorOf(await h.run('order_create', createInput)).message).toContain('(status unknown)')
+  })
+
+  it('refuses unknown and unorderable products', async () => {
+    const h = writeHarness()
+    orderBook({})
+    catalog([products[0]])
+    expect(errorOf(await h.run('order_create', createInput))).toMatchObject({
+      code: 'preflight_failed',
+      message: 'Steve has no product tomato-400. Check the numbers with product_list.',
+      details: { unknownProducts: ['tomato-400'] },
+    })
+    steveRoute('get', '/product', () => json(notFound, 404))
+    expect(errorOf(await h.run('order_create', createInput)).details).toEqual({ unknownProducts: ['flour-1kg', 'tomato-400'] })
+    catalog(discontinuedProducts)
+    expect(errorOf(await h.run('order_create', createInput))).toMatchObject({
+      code: 'preflight_failed',
+      message: 'These products cannot be ordered: flour-1kg (discontinued).',
+      details: { notOrderable: ['flour-1kg'] },
+    })
+  })
+
+  it('warns when stock is short and overbooking is not possible', async () => {
+    const h = writeHarness()
+    orderBook({})
+    catalog(shortProducts)
+    expect(resultOf(await h.run('order_create', createInput)).warnings).toEqual([
+      'tomato-400: 1 ordered but only 0 available; Steve may hold the order until stock arrives.',
+    ])
+  })
+
+  it('checks a requested delivery service, warns that Steve may ignore it and reports what Steve chose', async () => {
+    const h = writeHarness()
+    const book = orderBook({})
+    catalog()
+    const servicePages = steveRoute('get', '/delivery-service', () => json(collection(services)))
+    const created = posts()
+    expect(errorOf(await h.run('order_create', { ...createInput, deliveryService: 'pigeon' }))).toMatchObject({
+      code: 'preflight_failed',
+      message: 'Steve has no delivery service "pigeon". Pick a code from delivery_service_list.',
+    })
+    const preview = resultOf(await h.run('order_create', { ...createInput, deliveryService: 'dhl' }))
+    expect(servicePages.length).toBe(2)
+    expect(preview.summary).toContain('Delivery service asked for: dhl')
+    expect(preview.warnings).toEqual([
+      'Steve picks the carrier itself and may ignore the requested delivery service (the sandbox did, 2026-12-17). If the carrier matters, also say so in orderNotes.',
+    ])
+    book.reads('MCPTEST-1', createdOrder)
+    const done = resultOf(await h.run('order_create', confirmOf(preview)))
+    expect(created[0].body).toMatchObject({ shipping: { deliveryService: 'dhl' } })
+    expect(done).toMatchObject({
+      deliveryService: 'post_at',
+      deliveryServiceApplied: false,
+      message: 'Order MCPTEST-1 is at Steve with status examination. Steve chose the delivery service "post_at" instead of "dhl".',
+    })
+    book.reads('MCPTEST-1', { ...createdOrder, shipping: { deliveryService: 'dhl' } })
+    const again = resultOf(await h.run('order_create', { ...createInput, deliveryService: 'dhl' }))
+    expect(resultOf(await h.run('order_create', confirmOf(again)))).toMatchObject({ deliveryServiceApplied: true })
+    book.reads('MCPTEST-1', { orderNumber: 'MCPTEST-1', orderItems: [] })
+    const third = resultOf(await h.run('order_create', { ...createInput, deliveryService: 'dhl', orderNotes: undefined }))
+    expect(resultOf(await h.run('order_create', confirmOf(third)))).toMatchObject({
+      verified: true,
+      deliveryServiceApplied: false,
+      message: 'Order MCPTEST-1 is at Steve with status unknown. Steve chose the delivery service (none yet) instead of "dhl".',
+    })
+  })
+
+  it('takes the optional order fields', async () => {
+    const h = writeHarness()
+    orderBook({})
+    catalog()
+    const created = posts()
+    const extra = {
+      desiredShippingDate: '2099-05-01',
+      deliverySlipNotes: 'Enjoy',
+      externalOrderId: 'ext-1',
+      externalOrderReference: 'REF-1',
+      printOrderDocument: true,
+      invoiceAddress: { street: 'Rechnungsweg 2', zipCode: '1010', city: 'Wien', countryCode: 'AT' },
+      deliveryCosts: [{ value: 4.9, currencyCode: 'EUR', type: 'gross', vat: 20, title: 'Shipping' }],
+      customer: { gender: 'male', languageCode: 'de', phone: '+43 1 2345678' },
+    }
+    const preview = resultOf(await h.run('order_create', { ...createInput, ...extra }))
+    expect(preview.summary).toContain('Not shipped before 2099-05-01.')
+    await h.run('order_create', confirmOf(preview))
+    expect(created[0].body).toMatchObject({
+      desiredShippingDate: '2099-05-01',
+      deliverySlipNotes: 'Enjoy',
+      externalOrderId: 'ext-1',
+      externalOrderReference: 'REF-1',
+      options: { printOrderDocument: true },
+      deliveryCosts: extra.deliveryCosts,
+      customer: { gender: 'male', phone: '+43 1 2345678', invoiceAddress: extra.invoiceAddress },
+    })
+  })
+
+  it('refuses invalid input before asking Steve', async () => {
+    const h = writeHarness()
+    const book = orderBook({})
+    catalog()
+    const bad = [
+      { ...createInput, desiredShippingDate: '2000-01-01' },
+      { ...createInput, deliveryAddress: { ...createInput.deliveryAddress, streetNumber: '1 Hinterhaus' } },
+      { ...createInput, deliveryAddress: { ...longStreetAddress, nameLine2: 'x'.repeat(140) } },
+      { ...createInput, deliveryAddress: { ...createInput.deliveryAddress, countryCode: 'at' } },
+      { ...createInput, orderNumber: 'A/B' },
+      { ...createInput, orderNumber: 'X'.repeat(55) },
+      { ...createInput, items: [createInput.items[0], createInput.items[0]] },
+    ]
+    for (const input of bad) {
+      expect(errorOf(await h.run('order_create', input)).code, JSON.stringify(input).slice(0, 80)).toBe('invalid_input')
+    }
+    expect(errorOf(await h.run('order_create', bad[0])).message).toContain('desired shipping date is in the past')
+    expect(errorOf(await h.run('order_create', bad[1])).message).toContain('the streetNumber is too long or has too many letters (limit 5;')
+    expect(errorOf(await h.run('order_create', bad[2])).message).toContain('the second label line is 169 characters (at most 150)')
+    expect(book.lists).toHaveLength(0)
+  })
+
+  it('reports an existing number on confirm as already existing, never as created', async () => {
+    const h = writeHarness()
+    orderBook({})
+    catalog()
+    posts(() => json(conflict('ORDER_ALREADY_EXISTS'), 409))
+    const error = errorOf(await h.previewAndConfirm('order_create', createInput))
+    expect(error).toMatchObject({ code: 'already_exists', details: { steveErrorCodes: ['ORDER_ALREADY_EXISTS'] } })
+    expect(error.message).toContain('it was not created again')
+    expect(h.audit[0]).toMatchObject({ outcome: 'rejected', httpStatus: 409, steveErrorCodes: ['ORDER_ALREADY_EXISTS'] })
+  })
+
+  it('reports an unconfirmed create as outcome unknown', async () => {
+    for (const respond of [() => json({}, 500), () => json({}, 201)]) {
+      const h = writeHarness()
+      orderBook({})
+      catalog()
+      posts(respond)
+      expect(errorOf(await h.previewAndConfirm('order_create', createInput))).toMatchObject({
+        code: 'steve_outcome_unknown',
+        details: { checkWith: 'order_get' },
+      })
+      expect(h.audit[0].outcome).toBe('outcome_unknown')
+    }
+  })
+
+  it('says so when the new order cannot be read back', async () => {
+    for (const answer of [json({}, 500), json(notFound, 404)]) {
+      const h = writeHarness()
+      const book = orderBook({})
+      catalog()
+      posts()
+      book.reads('MCPTEST-1', answer)
+      expect(resultOf(await h.previewAndConfirm('order_create', createInput))).toMatchObject({
+        created: true,
+        verified: false,
+        message: expect.stringContaining('reading it back failed'),
+      })
+    }
+  })
+})
+
+describe('order_cancel', () => {
+  const input = { env: 'sandbox', orderNumber: 'ORD-100' }
+
+  it('previews the order, cancels it and reads back that its stock is released', async () => {
+    const h = writeHarness()
+    const book = orderBook({ 'ORD-100': liveOrder })
+    const posted = cancels()
+    const preview = resultOf(await h.run('order_cancel', input))
+    expect(preview).toMatchObject({
+      changes: true,
+      target: 'ORD-100',
+      summary: [
+        'Cancel order ORD-100 (status processing, 5 line(s), 8 units). Steve says it can still be canceled. This cannot be undone, and the number ORD-100 can never be used again.',
+      ],
+      details: { orderNumber: 'ORD-100', cancelable: true },
+    })
+    expect(preview).not.toHaveProperty('warnings')
+    book.reads('ORD-100', canceledLiveOrder)
+    const done = resultOf(await h.run('order_cancel', confirmOf(preview)))
+    expect(posted.map((p) => [p.url.pathname, p.url.searchParams.get('shopCode')])).toEqual([['/v2/order/ORD-100/cancel', 'SBSHOP']])
+    expect(done).toEqual({
+      mode: 'confirm',
+      done: true,
+      target: 'ORD-100',
+      canceled: true,
+      orderNumber: 'ORD-100',
+      verified: true,
+      status: 'canceled',
+      stockReleased: true,
+      message: 'Order ORD-100 is canceled and its stock is released. The number ORD-100 can never be used again.',
+    })
+    expect(h.audit[0]).toMatchObject({ tool: 'order_cancel', target: 'ORD-100', outcome: 'ok' })
+  })
+
+  it('warns when Steve says it can no longer be canceled or part has shipped', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-100': { ...bareOrder, orderNumber: 'ORD-100', cancelable: false, delivery: [{ number: 'D1' }] } })
+    const preview = resultOf(await h.run('order_cancel', input))
+    expect(preview.summary[0]).toBe(
+      'Cancel order ORD-100 (status unknown, 1 line(s), 1 units). Steve says it can no longer be canceled. This cannot be undone, and the number ORD-100 can never be used again.',
+    )
+    expect(preview.warnings).toEqual([
+      'Steve reports this order as no longer cancelable, so it will most likely refuse (or open a cancellation request that niceshops must approve by hand).',
+      'Part of this order has already shipped; a cancel cannot recall it.',
+    ])
+  })
+
+  it('previews an order that lists no deliveries', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-200': bareOrder })
+    const preview = resultOf(await h.run('order_cancel', { env: 'sandbox', orderNumber: 'ORD-200' }))
+    expect(preview).not.toHaveProperty('warnings')
+  })
+
+  it('says when it is already canceled, and stops when it does not exist', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-100': canceledLiveOrder })
+    expect(resultOf(await h.run('order_cancel', input))).toMatchObject({
+      changes: false,
+      summary: ['Order ORD-100 is already canceled. Nothing to change.'],
+    })
+    orderBook({})
+    expect(errorOf(await h.run('order_cancel', input))).toMatchObject({
+      code: 'not_found',
+      message: expect.stringContaining('order_list'),
+    })
+  })
+
+  it('counts an already-canceled answer as done', async () => {
+    const h = writeHarness()
+    const book = orderBook({ 'ORD-100': liveOrder })
+    cancels(() => json(conflict('ORDER_ALREADY_CANCELED'), 409))
+    const preview = resultOf(await h.run('order_cancel', input))
+    book.reads('ORD-100', canceledLiveOrder)
+    expect(resultOf(await h.run('order_cancel', confirmOf(preview)))).toMatchObject({
+      canceled: true,
+      alreadyCanceled: true,
+      message:
+        'Steve reports this order as already canceled, so nothing more was needed. Order ORD-100 is canceled and its stock is released. The number ORD-100 can never be used again.',
+    })
+    expect(h.audit[0].outcome).toBe('ok')
+  })
+
+  it('explains the conflicts Steve documents for a cancel', async () => {
+    for (const [code, words] of [
+      ['ORDER_NOT_CANCELABLE', 'can no longer cancel this order'],
+      ['ORDER_CANCELLATION_ALREADY_EXISTS', 'already pending'],
+    ]) {
+      const h = writeHarness()
+      orderBook({ 'ORD-100': liveOrder })
+      cancels(() => json(conflict(code), 409))
+      const error = errorOf(await h.previewAndConfirm('order_cancel', input))
+      expect(error).toMatchObject({ code: 'steve_conflict', details: { steveErrorCodes: [code] } })
+      expect(error.message).toContain(words)
+      expect(h.audit[0]).toMatchObject({ outcome: 'rejected', steveErrorCodes: [code] })
+    }
+  })
+
+  it('passes other failures on', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-100': liveOrder })
+    cancels(() => json({}, 500))
+    expect(errorOf(await h.previewAndConfirm('order_cancel', input)).code).toBe('steve_outcome_unknown')
+    cancels(() => json({}, 200))
+    expect(errorOf(await h.previewAndConfirm('order_cancel', input)).code).toBe('steve_outcome_unknown')
+  })
+
+  it('reports what the read-back shows when the cancel is not (yet) complete', async () => {
+    const cases: Array<[Answer, Record<string, unknown>]> = [
+      [
+        { ...liveOrder, status: 'processing' },
+        { verified: false, status: 'processing', message: expect.stringContaining('the order still reads processing') },
+      ],
+      [{ orderNumber: 'ORD-100' }, { verified: false, message: expect.stringContaining('still reads unknown') }],
+      [
+        canceledHoldingStock,
+        { verified: false, stockReleased: false, message: expect.stringContaining('still shows stock on its lines') },
+      ],
+      [{ orderNumber: 'ORD-100', status: 'canceled' }, { verified: true, stockReleased: true }],
+      [
+        { orderNumber: 'ORD-100', status: 'canceled', orderItems: [{ productNumber: 'a', canceledCount: 0 }] },
+        { verified: true, stockReleased: true },
+      ],
+      [json({}, 500), { verified: false, message: 'Steve accepted the cancel, but reading the order back failed. Check with order_get.' }],
+      [json(notFound, 404), { verified: false, message: expect.stringContaining('reading the order back failed') }],
+    ]
+    for (const [answer, expected] of cases) {
+      const h = writeHarness()
+      const book = orderBook({ 'ORD-100': liveOrder })
+      cancels()
+      const preview = resultOf(await h.run('order_cancel', input))
+      book.reads('ORD-100', answer)
+      expect(resultOf(await h.run('order_cancel', confirmOf(preview)))).toMatchObject({ canceled: true, ...expected })
+    }
+  })
+})
+
+describe('order_replace preview', () => {
+  it('copies the order, applies the changes, finds the next free number and lists the changes', async () => {
+    const h = writeHarness()
+    const book = orderBook({ 'ORD-100': liveOrder })
+    catalog()
+    const preview = resultOf(await h.run('order_replace', replaceInput))
+    const wanted = query(book.lists[0].url)['filter[orderNumber]'].split(',')
+    expect(wanted).toHaveLength(99)
+    expect(wanted.slice(0, 2)).toEqual(['ORD-100-2', 'ORD-100-3'])
+    expect(wanted.at(-1)).toBe('ORD-100-100')
+    expect(preview).toMatchObject({
+      changes: true,
+      target: 'ORD-100',
+      summary: [
+        'Replace order ORD-100 (status processing) with the new order ORD-100-2. On confirm: cancel ORD-100 (this cannot be undone, and ORD-100 can never be used again), wait until Steve shows it canceled with its stock released, then create ORD-100-2 and read it back.',
+        'Changes against ORD-100:',
+        '- Delivery address, postal code: "4220" -> "4080"',
+        '- Order notes: "Old note" -> "Postal code corrected, replaces ORD-100."',
+        'Everything else is copied from ORD-100: ship to Wien, AT, 2 line(s), 3 units.',
+        'Not copied: the "sticker" line (Steve adds it to every order by itself).',
+      ],
+      details: {
+        orderNumber: 'ORD-100-2',
+        replaces: 'ORD-100',
+        status: 'processing',
+        shipTo: replacementInput.deliveryAddress,
+        items: replacementInput.items,
+      },
+    })
+    expect(preview).not.toHaveProperty('warnings')
+  })
+
+  it('takes new items (keeping known prices and titles), a new street and a delivery service', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-100': liveOrder })
+    catalog([...products, { productNumber: 'oil-500', productStatus: 'enabled', available: 9 }])
+    steveRoute('get', '/delivery-service', () => json(collection(services)))
+    const preview = resultOf(
+      await h.run('order_replace', {
+        ...replaceInput,
+        deliveryAddress: { street: 'Neue Gasse 5' },
+        items: [
+          { productNumber: 'flour-1kg', count: 5 },
+          { productNumber: 'oil-500', count: 1, title: 'Olive oil' },
+        ],
+        deliveryService: 'dhl',
+      }),
+    )
+    expect(preview.summary.slice(1, 9)).toEqual([
+      'Changes against ORD-100:',
+      '- Delivery address, street: "Beispielgasse" -> "Neue Gasse 5"',
+      '- Delivery address, house number: "1" -> (none)',
+      '- Items: flour-1kg 2 -> 5',
+      '- Items: add oil-500 x 1',
+      '- Items: remove tomato-400 (was 1)',
+      '- Order notes: "Old note" -> "Postal code corrected, replaces ORD-100."',
+      '- Delivery service: Steve picked "post_at" for ORD-100; ORD-100-2 asks for "dhl".',
+    ])
+    expect(preview.details.items).toEqual([
+      { productNumber: 'flour-1kg', count: 5, title: 'Tipo 00 flour 1 kg', price: { value: 2.5, currencyCode: 'EUR', type: 'gross', vat: 10 } },
+      { productNumber: 'oil-500', count: 1, title: 'Olive oil' },
+    ])
+    expect(preview.warnings).toHaveLength(1)
+  })
+
+  it('says when nothing changes and names a carrier Steve has not picked', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-200': bareOrder })
+    catalog()
+    steveRoute('get', '/delivery-service', () => json(collection(services)))
+    const plain = resultOf(await h.run('order_replace', { env: 'sandbox', orderNumber: 'ORD-200', orderNotes: 'Resend' }))
+    expect(plain.summary.slice(0, 3)).toEqual([
+      'Replace order ORD-200 (status unknown) with the new order ORD-200-2. On confirm: cancel ORD-200 (this cannot be undone, and ORD-200 can never be used again), wait until Steve shows it canceled with its stock released, then create ORD-200-2 and read it back.',
+      'Changes against ORD-200:',
+      '- Order notes: (none) -> "Resend"',
+    ])
+    orderBook({ 'ORD-200': { ...bareOrder, orderNotes: 'Resend' } })
+    const same = resultOf(await h.run('order_replace', { env: 'sandbox', orderNumber: 'ORD-200', orderNotes: 'Resend', deliveryService: 'dhl' }))
+    expect(same.summary.slice(1, 3)).toEqual([
+      'Changes against ORD-200:',
+      '- Delivery service: Steve picked (none) for ORD-200; ORD-200-2 asks for "dhl".',
+    ])
+    const none = resultOf(await h.run('order_replace', { env: 'sandbox', orderNumber: 'ORD-200', orderNotes: 'Resend' }))
+    expect(none.summary[1]).toBe('No changes against ORD-200.')
+    expect(none.summary).toHaveLength(3)
+  })
+
+  it('refuses an order that is gone, canceled, shipped or no longer cancelable', async () => {
+    const h = writeHarness()
+    orderBook({})
+    expect(errorOf(await h.run('order_replace', replaceInput)).code).toBe('not_found')
+    for (const [order, words] of [
+      [canceledLiveOrder, 'Order ORD-100 is canceled, so there is nothing to replace.'],
+      [{ ...liveOrder, status: 'redacted' }, 'Order ORD-100 is redacted'],
+      [{ ...liveOrder, delivery: [{ number: 'D-1' }] }, 'has already shipped'],
+      [{ ...liveOrder, cancelable: false }, 'as no longer cancelable, so it cannot be replaced'],
+    ] as const) {
+      orderBook({ 'ORD-100': order })
+      const error = errorOf(await h.run('order_replace', replaceInput))
+      expect(error.code).toBe('preflight_failed')
+      expect(error.message).toContain(words)
+    }
+  })
+
+  it('refuses an incomplete address or an order without lines to copy', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-200': { ...bareOrder, customer: { deliveryAddress: { nameLine1: 'Max Muster', street: 'Musterweg 3' } } } })
+    catalog()
+    const input = { env: 'sandbox', orderNumber: 'ORD-200', orderNotes: 'Resend' }
+    expect(errorOf(await h.run('order_replace', input))).toMatchObject({
+      code: 'preflight_failed',
+      message:
+        'The delivery address of ORD-200 is not complete enough for a new order (zipCode, city, countryCode). Give those fields in deliveryAddress.',
+    })
+    orderBook({ 'ORD-200': { orderNumber: 'ORD-200', cancelable: true } })
+    expect(errorOf(await h.run('order_replace', { ...input, deliveryAddress: bareOrder.customer.deliveryAddress })).message).toBe(
+      'Order ORD-200 has no lines left to copy. Give the items for the new order.',
+    )
+    orderBook({ 'ORD-200': bareOrder })
+    expect(errorOf(await h.run('order_replace', { ...input, deliveryAddress: {} })).code).toBe('invalid_input')
+  })
+
+  it('uses a given suffix when it is free', async () => {
+    const h = writeHarness()
+    const book = orderBook({ 'ORD-100': liveOrder, 'ORD-100-TAKEN': { orderNumber: 'ORD-100-TAKEN' } })
+    catalog()
+    const preview = resultOf(await h.run('order_replace', { ...replaceInput, suffix: 'WIEDERHOLT' }))
+    expect(query(book.lists[0].url)['filter[orderNumber]']).toBe('ORD-100-WIEDERHOLT')
+    expect(preview.details.orderNumber).toBe('ORD-100-WIEDERHOLT')
+    expect(errorOf(await h.run('order_replace', { ...replaceInput, suffix: 'TAKEN' }))).toMatchObject({
+      code: 'preflight_failed',
+      message: expect.stringContaining('Steve already has an order "ORD-100-TAKEN"'),
+    })
+    orderBook({ ['X'.repeat(50)]: { ...liveOrder, orderNumber: 'X'.repeat(50) } })
+    expect(errorOf(await h.run('order_replace', { ...replaceInput, orderNumber: 'X'.repeat(50), suffix: 'LONGER' })).code).toBe(
+      'invalid_input',
+    )
+    expect(errorOf(await h.run('order_replace', { ...replaceInput, suffix: '-bad' })).code).toBe('invalid_input')
+  })
+
+  it('continues a replacement series and skips burned numbers', async () => {
+    const h = writeHarness()
+    const series = { 'ORD-100': canceledLiveOrder, 'ORD-100-2': { ...liveOrder, orderNumber: 'ORD-100-2' }, 'ORD-100-3': canceledLiveOrder }
+    orderBook(series)
+    catalog()
+    expect(resultOf(await h.run('order_replace', { ...replaceInput, orderNumber: 'ORD-100-2' })).details.orderNumber).toBe('ORD-100-4')
+    // No base order: the number is its own base.
+    orderBook({ 'SHOP-12': { ...liveOrder, orderNumber: 'SHOP-12' } })
+    expect(resultOf(await h.run('order_replace', { ...replaceInput, orderNumber: 'SHOP-12' })).details.orderNumber).toBe('SHOP-12-2')
+    // -1 does not start a series.
+    orderBook({ 'A-1': { ...liveOrder, orderNumber: 'A-1' } })
+    expect(resultOf(await h.run('order_replace', { ...replaceInput, orderNumber: 'A-1' })).details.orderNumber).toBe('A-1-2')
+  })
+
+  it('falls back to the number itself when its series is full, and gives up when no number is free', async () => {
+    const h = writeHarness()
+    const full: Record<string, Record<string, unknown>> = { 'B-2': { ...liveOrder, orderNumber: 'B-2' }, B: canceledLiveOrder }
+    for (let k = 3; k <= 100; k++) full[`B-${k}`] = canceledLiveOrder
+    orderBook(full)
+    catalog()
+    expect(resultOf(await h.run('order_replace', { ...replaceInput, orderNumber: 'B-2' })).details.orderNumber).toBe('B-2-2')
+    const own: Record<string, Record<string, unknown>> = { C: { ...liveOrder, orderNumber: 'C' } }
+    for (let k = 2; k <= 100; k++) own[`C-${k}`] = canceledLiveOrder
+    orderBook(own)
+    expect(errorOf(await h.run('order_replace', { ...replaceInput, orderNumber: 'C' }))).toMatchObject({
+      code: 'preflight_failed',
+      message: 'There is no free replacement number C-2 to C-100 within 54 characters. Give a suffix.',
+    })
+    const long = 'L'.repeat(52)
+    orderBook({ [long]: { ...liveOrder, orderNumber: long } })
+    expect(resultOf(await h.run('order_replace', { ...replaceInput, orderNumber: long })).details.orderNumber).toBe(`${long}-2`)
+    const longest = 'L'.repeat(53)
+    orderBook({ [longest]: { ...liveOrder, orderNumber: longest } })
+    expect(errorOf(await h.run('order_replace', { ...replaceInput, orderNumber: longest })).code).toBe('preflight_failed')
+  })
+})
+
+describe('order_replace confirm', () => {
+  const expectedBody = {
+    shopCode: 'SBSHOP',
+    customer: {
+      ...replacementInput.customer,
+      deliveryAddress: replacementInput.deliveryAddress,
+      invoiceAddress: replacementInput.invoiceAddress,
+    },
+    orderItems: replacementInput.items,
+    orderNotes: replacementInput.orderNotes,
+    deliverySlipNotes: replacementInput.deliverySlipNotes,
+    desiredShippingDate: replacementInput.desiredShippingDate,
+    externalOrderId: replacementInput.externalOrderId,
+    externalOrderReference: replacementInput.externalOrderReference,
+    deliveryCosts: replacementInput.deliveryCosts,
+    options: { printOrderDocument: false },
+  }
+  const finishWith = { tool: 'order_create', input: { env: 'sandbox', orderNumber: 'ORD-100-2', ...replacementInput } }
+
+  /** Preview a replacement of liveOrder; Steve then shows it canceled unless told otherwise. */
+  async function previewed(order: Record<string, unknown> = liveOrder) {
+    const h = writeHarness()
+    const book = orderBook({ 'ORD-100': order })
+    catalog()
+    const preview = resultOf(await h.run('order_replace', replaceInput))
+    book.reads('ORD-100', canceledLiveOrder)
+    book.reads('ORD-100-2', replacementOrder)
+    return { h, book, preview }
+  }
+
+  it('cancels, checks the cancel, creates the new order and reads it back, with an audit line per step', async () => {
+    const { h, book, preview } = await previewed()
+    const canceled = cancels()
+    const created = posts(() => json(replacementOrder, 201))
+    const done = resultOf(await h.run('order_replace', confirmOf(preview)))
+    expect(query(book.lists[1].url)['filter[orderNumber]']).toBe('ORD-100,ORD-100-2')
+    expect(canceled.map((c) => c.url.pathname)).toEqual(['/v2/order/ORD-100/cancel'])
+    expect(created.map((c) => [c.url.pathname, c.body])).toEqual([['/v2/order/ORD-100-2', expectedBody]])
+    expect(done).toEqual({
+      mode: 'confirm',
+      done: true,
+      target: 'ORD-100',
+      replaced: true,
+      canceledOrderNumber: 'ORD-100',
+      newOrderNumber: 'ORD-100-2',
+      cancelChecks: 1,
+      stockReleased: true,
+      verified: true,
+      order: { orderNumber: 'ORD-100-2', status: 'examination', lines: 2, units: 3, deliveries: 0 },
+      orderNotesSet: true,
+      deliveryService: 'post_at',
+      message:
+        'Order ORD-100 is canceled and its stock released; it is replaced by ORD-100-2. Order ORD-100-2 is at Steve with status examination.',
+    })
+    expect(h.sleeps).toEqual([])
+    expect(h.audit.map((e) => [e.step, e.target, e.outcome])).toEqual([
+      ['cancel', 'ORD-100', 'ok'],
+      ['cancel_check', 'ORD-100', 'ok'],
+      ['create', 'ORD-100-2', 'ok'],
+      ['read_back', 'ORD-100-2', 'ok'],
+      [undefined, 'ORD-100', 'ok'],
+    ])
+    expect(new Set(h.audit.map((e) => e.confirmationId))).toEqual(new Set([preview.confirmation_id]))
+    expect(JSON.stringify(h.audit)).not.toContain('Beispielgasse')
+  })
+
+  it('waits between read-backs until the order is canceled and its stock released', async () => {
+    const { h, book, preview } = await previewed()
+    cancels()
+    posts(() => json(replacementOrder, 201))
+    book.reads('ORD-100', liveOrder, json({}, 500), canceledHoldingStock, canceledLiveOrder)
+    const done = resultOf(await h.run('order_replace', confirmOf(preview)))
+    expect(done).toMatchObject({ replaced: true, cancelChecks: 4 })
+    expect(h.sleeps).toEqual([CANCEL_CHECK_DELAY_MS, CANCEL_CHECK_DELAY_MS, CANCEL_CHECK_DELAY_MS])
+  })
+
+  it('stops before the create when the cancel does not show within the checks', async () => {
+    for (const [answer, seen] of [
+      [liveOrder, 'still reads processing'],
+      [{ orderNumber: 'ORD-100' }, 'still reads unknown'],
+      [canceledHoldingStock, 'reads canceled, but its lines still hold stock'],
+      [json({}, 500), 'could not be read'],
+    ] as const) {
+      const { h, book, preview } = await previewed()
+      cancels()
+      const created = posts()
+      book.reads('ORD-100', answer)
+      const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+      expect(error).toMatchObject({
+        code: 'replace_incomplete',
+        details: { stage: 'cancel_check', canceledOrderNumber: 'ORD-100', newOrderNumber: 'ORD-100-2', cancelChecks: CANCEL_CHECKS, finishWith },
+      })
+      expect(error.message).toBe(
+        `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; once it shows canceled, create the new order with order_create and the input in details.finishWith. Never re-create under ORD-100: a canceled number is burned.`,
+      )
+      expect(created).toHaveLength(0)
+      expect(h.sleeps).toHaveLength(CANCEL_CHECKS - 1)
+      expect(h.audit.map((e) => [e.step, e.outcome, e.errorCode])).toEqual([
+        ['cancel', 'ok', undefined],
+        ['cancel_check', 'partial', 'replace_incomplete'],
+        [undefined, 'partial', 'replace_incomplete'],
+      ])
+    }
+  })
+
+  it('reports a refused create after the cancel loudly, with the order_create input to finish by hand', async () => {
+    const { h, preview } = await previewed()
+    cancels()
+    posts(() => json({ errors: [{ code: 'DATA_INVALID', message: 'Invalid data.' }] }, 400))
+    const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+    expect(error).toMatchObject({
+      code: 'replace_incomplete',
+      details: { stage: 'create', canceledOrderNumber: 'ORD-100', newOrderNumber: 'ORD-100-2', steveErrorCodes: ['DATA_INVALID'], finishWith },
+    })
+    expect(error.message).toBe(
+      'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled (its number is burned), but Steve refused to create ORD-100-2: Steve rejected the request (HTTP 400): DATA_INVALID: Invalid data. The customer has no live order now. Fix the cause and run order_create with the input in details.finishWith (preview, then confirm). Never re-create under ORD-100.',
+    )
+    expect(h.audit.map((e) => [e.step, e.target, e.outcome])).toEqual([
+      ['cancel', 'ORD-100', 'ok'],
+      ['cancel_check', 'ORD-100', 'ok'],
+      ['create', 'ORD-100-2', 'rejected'],
+      [undefined, 'ORD-100', 'partial'],
+    ])
+    expect(h.audit[2]).toMatchObject({ httpStatus: 400, steveErrorCodes: ['DATA_INVALID'], errorCode: 'steve_rejected_request' })
+  })
+
+  it('reports a create that hit an existing number, or was not confirmed', async () => {
+    const cases: Array<[() => Response, string, string]> = [
+      [() => json(conflict('ORDER_ALREADY_EXISTS'), 409), 'Steve already has an order ORD-100-2, so this call created nothing.', 'rejected'],
+      [() => json({}, 503), 'Steve did not confirm whether ORD-100-2 was created. Check with order_get ORD-100-2 first.', 'outcome_unknown'],
+      [() => json({}, 201), 'Steve did not confirm whether ORD-100-2 was created.', 'outcome_unknown'],
+    ]
+    for (const [respond, words, outcome] of cases) {
+      const { h, preview } = await previewed()
+      cancels()
+      posts(respond)
+      const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+      expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'create', finishWith } })
+      expect(error.message).toContain(words)
+      expect(error.message.startsWith('REPLACEMENT NOT FINISHED. Order ORD-100 is canceled')).toBe(true)
+      expect(h.audit[2]).toMatchObject({ step: 'create', outcome })
+    }
+  })
+
+  it('stops without a change when the cancel is refused', async () => {
+    const { h, preview } = await previewed()
+    cancels(() => json(conflict('ORDER_NOT_CANCELABLE'), 409))
+    const created = posts()
+    const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+    expect(error).toMatchObject({ code: 'steve_conflict', message: expect.stringContaining('Nothing was changed') })
+    expect(created).toHaveLength(0)
+    expect(h.audit.map((e) => [e.step, e.outcome])).toEqual([
+      ['cancel', 'rejected'],
+      [undefined, 'rejected'],
+    ])
+    const again = await previewed()
+    cancels(() => json({}, 500))
+    expect(errorOf(await again.h.run('order_replace', confirmOf(again.preview))).code).toBe('steve_outcome_unknown')
+    expect(again.h.audit[0]).toMatchObject({ step: 'cancel', outcome: 'outcome_unknown' })
+  })
+
+  it('goes on when Steve already shows the order canceled', async () => {
+    const { h, book, preview } = await previewed()
+    const canceled = cancels(() => json(conflict('ORDER_ALREADY_CANCELED'), 409))
+    posts(() => json(replacementOrder, 201))
+    expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({ replaced: true, alreadyCanceled: true })
+    expect(canceled).toHaveLength(1)
+    book.orders.set('ORD-100', canceledLiveOrder)
+    const second = writeHarness()
+    const fresh = orderBook({ 'ORD-100': liveOrder })
+    catalog()
+    const preview2 = resultOf(await second.run('order_replace', replaceInput))
+    fresh.orders.set('ORD-100', canceledLiveOrder)
+    fresh.reads('ORD-100-2', replacementOrder)
+    const notCalled = cancels()
+    posts(() => json(replacementOrder, 201))
+    expect(resultOf(await second.run('order_replace', confirmOf(preview2)))).toMatchObject({ replaced: true, alreadyCanceled: true })
+    expect(notCalled).toHaveLength(0)
+  })
+
+  it('changes nothing when the order is gone or the new number got taken', async () => {
+    const { h, book, preview } = await previewed()
+    const canceled = cancels()
+    book.orders.delete('ORD-100')
+    expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+      code: 'not_found',
+      message: 'Steve no longer lists order ORD-100. Nothing was changed. Check with order_get.',
+    })
+    const again = await previewed()
+    again.book.orders.set('ORD-100-2', { orderNumber: 'ORD-100-2' })
+    expect(errorOf(await again.h.run('order_replace', confirmOf(again.preview)))).toMatchObject({
+      code: 'already_exists',
+      message: expect.stringContaining('Nothing was changed'),
+    })
+    expect(canceled).toHaveLength(0)
+    expect(again.h.audit).toEqual([expect.objectContaining({ outcome: 'rejected', errorCode: 'already_exists' })])
+  })
+
+  it('finishes but says so when the new order cannot be read back', async () => {
+    const { h, book, preview } = await previewed()
+    cancels()
+    posts(() => json(replacementOrder, 201))
+    book.reads('ORD-100-2', json({}, 500))
+    expect(resultOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+      replaced: true,
+      verified: false,
+      message: expect.stringContaining('reading it back failed'),
+    })
+    expect(h.audit.map((e) => [e.step, e.outcome])).toContainEqual(['read_back', 'failed'])
+  })
+})
