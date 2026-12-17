@@ -781,10 +781,22 @@ describe('order_replace confirm', () => {
       ['cancel', 'rejected'],
       [undefined, 'rejected'],
     ])
-    const again = await previewed()
+  })
+
+  it('gives the recovery input when Steve does not confirm the cancel', async () => {
+    const { h, preview } = await previewed()
     cancels(() => json({}, 500))
-    expect(errorOf(await again.h.run('order_replace', confirmOf(again.preview))).code).toBe('steve_outcome_unknown')
-    expect(again.h.audit[0]).toMatchObject({ step: 'cancel', outcome: 'outcome_unknown' })
+    const created = posts()
+    const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+    expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel', finishWith } })
+    expect(error.message).toBe(
+      'REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ORD-100, so the new order ORD-100-2 was NOT created. Check ORD-100 with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ORD-100.',
+    )
+    expect(created).toHaveLength(0)
+    expect(h.audit.map((e) => [e.step, e.outcome])).toEqual([
+      ['cancel', 'outcome_unknown'],
+      [undefined, 'partial'],
+    ])
   })
 
   it('creates nothing when someone else canceled the order after the preview', async () => {
