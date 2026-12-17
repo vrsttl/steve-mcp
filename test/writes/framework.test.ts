@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { CONFIRMATION_TTL_MS, canonicalJson } from '../../src/confirmations.js'
 import { ToolError } from '../../src/errors.js'
 import { idField, requireData } from '../../src/tools/common.js'
-import { PROD_WARNING, defineWriteTool } from '../../src/tools/write.js'
+import { PROD_WARNING, defineWriteTool, noChange } from '../../src/tools/write.js'
 import { bothEnvTenant, prodCredentials, sandboxCredentials } from '../fixtures/tenant.fixture.js'
 import { fakeProduct, knownConflict, unknownConflict, unprocessable } from '../fixtures/writes.fixture.js'
 import { errorOf, json, resultOf, steveRoute, useMsw, writeHarness } from '../helpers/steve.js'
@@ -34,8 +34,8 @@ function fakeWrite(name = 'fake_write', destructive = false) {
       const before = requireData(res.data).minAvailableStock ?? null
       if (before === input.value) {
         return input.value === 0
-          ? { noChange: true as const, target: input.productNumber, summary: ['Already zero.'] }
-          : { noChange: true as const, target: input.productNumber, summary: ['Already set.'], details: { before } }
+          ? noChange(input.productNumber, ['Already zero.'])
+          : noChange(input.productNumber, ['Already set.'], { before })
       }
       if (input.value === 1) {
         return { target: input.productNumber, payload: { productNumber: input.productNumber, value: 1 }, summary: ['Set to one.'], warnings: [] }
