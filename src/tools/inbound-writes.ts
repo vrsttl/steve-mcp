@@ -28,14 +28,26 @@ function viennaToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(new Date())
 }
 
-/** A link as shown back: any user name or password Steve stored is dropped. */
-function withoutCredentials(link: string): string {
+/** Query parameter names whose values look like secrets. */
+const SECRET_PARAM = /token|secret|passw|api[-_]?key|auth|signature|^sig$|^key$/i
+
+/**
+ * A link as shown back: user name, password and token-like query values are dropped.
+ * The original link is kept only in the write payload.
+ */
+function displayLink(link: string): string {
   try {
     const url = new URL(link)
-    if (url.username === '' && url.password === '') return link
+    let changed = url.username !== '' || url.password !== ''
     url.username = ''
     url.password = ''
-    return url.toString()
+    for (const name of [...url.searchParams.keys()]) {
+      if (SECRET_PARAM.test(name)) {
+        url.searchParams.set(name, 'REDACTED')
+        changed = true
+      }
+    }
+    return changed ? url.toString() : link
   } catch {
     return link
   }
@@ -344,7 +356,7 @@ export const inboundTrackingUrlAdd = defineWriteTool({
     const links = (inbound.trackingUrls ?? []).flatMap((t) => (typeof t.trackingUrl === 'string' ? [t.trackingUrl] : []))
     if (links.includes(input.trackingUrl)) {
       return noChange(number, [`Inbound delivery ${number} already has this tracking link. Nothing to change.`], {
-        trackingUrls: links.map(withoutCredentials),
+        trackingUrls: links.map(displayLink),
       })
     }
     const warnings =
@@ -355,10 +367,10 @@ export const inboundTrackingUrlAdd = defineWriteTool({
       target: number,
       payload: { inboundDeliveryNumber: number, trackingUrl: input.trackingUrl },
       summary: [
-        `Add the tracking link ${input.trackingUrl} to inbound delivery ${number} (status ${inbound.status}). It then has ${links.length + 1} link(s).`,
+        `Add the tracking link ${displayLink(input.trackingUrl)} to inbound delivery ${number} (status ${inbound.status}). It then has ${links.length + 1} link(s).`,
       ],
       warnings,
-      details: { inboundDeliveryNumber: number, status: inbound.status, existingTrackingUrls: links.map(withoutCredentials) },
+      details: { inboundDeliveryNumber: number, status: inbound.status, existingTrackingUrls: links.map(displayLink) },
     }
   },
   async execute(ctx, write) {
