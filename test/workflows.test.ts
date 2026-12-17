@@ -35,9 +35,11 @@ describe('.github/workflows/release.yml', () => {
     expect(workflow.on).toEqual({ push: { tags: ['v*.*.*'] } })
   })
 
-  it('asks for exactly the OIDC, release-asset and GitHub Packages read permissions', () => {
-    expect(workflow.permissions).toEqual({ contents: 'write', 'id-token': 'write', packages: 'read' })
-    for (const job of jobs) expect(job.permissions).toBeUndefined()
+  it('grants each job only what it uses: OIDC and package reads to publish, repository writes to the release', () => {
+    expect(workflow.permissions).toEqual({})
+    expect(workflow.jobs.publish.permissions).toEqual({ contents: 'read', 'id-token': 'write', packages: 'read' })
+    expect(workflow.jobs['github-release'].permissions).toEqual({ contents: 'write' })
+    expect(Object.keys(workflow.jobs)).toEqual(['publish', 'github-release'])
   })
 
   it('pins every action to a full commit SHA', () => {
