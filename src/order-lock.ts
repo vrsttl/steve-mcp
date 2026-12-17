@@ -74,7 +74,11 @@ export function createMemoryLocks(): OrderLocks {
     async acquire(key) {
       if (held.has(key)) return undefined
       held.add(key)
+      // Only the first call frees the key, so a repeated release cannot free a later holder.
+      let released = false
       return async () => {
+        if (released) return
+        released = true
         held.delete(key)
       }
     },
