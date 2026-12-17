@@ -32,15 +32,17 @@ function viennaToday(): string {
 const SECRET_PARAM = /token|secret|passw|api[-_]?key|auth|signature|^sig$|^key$/i
 
 /**
- * A link as shown back: user name, password and token-like query values are dropped.
- * The original link is kept only in the write payload.
+ * A link as shown back: user name, password, fragment and token-like query values are
+ * dropped, and a stored value that is not a link is not echoed. The original link is
+ * kept only in the write payload.
  */
 function displayLink(link: string): string {
   try {
     const url = new URL(link)
-    let changed = url.username !== '' || url.password !== ''
+    let changed = url.username !== '' || url.password !== '' || url.hash !== ''
     url.username = ''
     url.password = ''
+    url.hash = ''
     for (const name of [...url.searchParams.keys()]) {
       if (SECRET_PARAM.test(name)) {
         url.searchParams.set(name, 'REDACTED')
@@ -49,7 +51,7 @@ function displayLink(link: string): string {
     }
     return changed ? url.toString() : link
   } catch {
-    return link
+    return '(not a valid link)'
   }
 }
 

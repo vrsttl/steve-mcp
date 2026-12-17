@@ -227,7 +227,7 @@ Each takes an optional `env` (`sandbox` or `prod`); without it the default envir
 | `product_draft_delete` | the draft exists; warns when it is not pending | `DELETE /product-draft/{productDraftId}` |
 | `inbound_delivery_create` | the reference is new; the supplier (by number or name, as `supplier_list` shows it); every product is activated (a draft cannot be announced); warns when Steve lists a product with another supplier | `POST /inbound-delivery/{inboundDeliveryNumber}` |
 | `inbound_delivery_cancel` | the delivery exists; warns when receiving has started | `POST /inbound-delivery/{inboundDeliveryNumber}/cancel` |
-| `inbound_tracking_url_add` | the delivery exists and does not have the link yet; links with a user name or password are refused, and links are shown without token-like query values | `POST /inbound-delivery/{inboundDeliveryNumber}/tracking-url` |
+| `inbound_tracking_url_add` | the delivery exists and does not have the link yet; links with a user name or password are refused, and links are shown without a fragment or token-like query values | `POST /inbound-delivery/{inboundDeliveryNumber}/tracking-url` |
 
 `product_draft_delete` and `inbound_delivery_cancel` are marked destructive (`destructiveHint`); every write tool has `readOnlyHint: false`, so apps that ask before such tools run will ask.
 
