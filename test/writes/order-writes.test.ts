@@ -268,6 +268,25 @@ describe('order_create', () => {
     expect(book.lists).toHaveLength(0)
   })
 
+  it('refuses on confirm a desired shipping date that passed since the preview', async () => {
+    const h = writeHarness({ now: () => 0 })
+    orderBook({})
+    catalog()
+    const preview = resultOf(await h.run('order_create', { ...createInput, desiredShippingDate: '2099-03-01' }))
+    const created = posts()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2099-03-02T12:00:00Z'))
+    try {
+      expect(errorOf(await h.run('order_create', confirmOf(preview)))).toMatchObject({
+        code: 'invalid_input',
+        message: 'The desired shipping date 2099-03-01 has passed since the preview. Nothing was sent. Run the preview again with a later date, or leave it out.',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(created).toHaveLength(0)
+  })
+
   it('reports an existing number on confirm as already existing, never as created', async () => {
     const h = writeHarness()
     orderBook({})
@@ -354,6 +373,13 @@ describe('order_cancel', () => {
       'Steve reports this order as no longer cancelable, so it will most likely refuse (or open a cancellation request that niceshops must approve by hand).',
       'Part of this order has already shipped; a cancel cannot recall it.',
     ])
+  })
+
+  it('warns about delivered units even without a delivery entry', async () => {
+    const h = writeHarness()
+    orderBook({ 'ORD-100': { ...liveOrder, orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 0, deliveredCount: 1 }] } })
+    const preview = resultOf(await h.run('order_cancel', { env: 'sandbox', orderNumber: 'ORD-100' }))
+    expect(preview.warnings).toContain('Part of this order has already shipped; a cancel cannot recall it.')
   })
 
   it('previews an order that lists no deliveries', async () => {
@@ -450,7 +476,9 @@ describe('order_cancel', () => {
       cancels()
       const preview = resultOf(await h.run('order_cancel', input))
       book.reads('ORD-100', answer)
-      expect(resultOf(await h.run('order_cancel', confirmOf(preview)))).toMatchObject({ canceled: true, ...expected })
+      const out = resultOf(await h.run('order_cancel', confirmOf(preview)))
+      expect(out).toMatchObject(expected)
+      expect(out.canceled).toBe(out.status === 'canceled')
     }
   })
 })
@@ -550,6 +578,7 @@ describe('order_replace preview', () => {
       [canceledLiveOrder, 'Order ORD-100 is canceled, so there is nothing to replace.'],
       [{ ...liveOrder, status: 'redacted' }, 'Order ORD-100 is redacted'],
       [{ ...liveOrder, delivery: [{ number: 'D-1' }] }, 'has already shipped'],
+      [{ ...liveOrder, orderItems: [{ productNumber: 'flour-1kg', count: 3, canceledCount: 0, deliveredCount: 1 }] }, 'has already shipped'],
       [{ ...liveOrder, cancelable: false }, 'as no longer cancelable, so it cannot be replaced'],
     ] as const) {
       orderBook({ 'ORD-100': order })
@@ -725,7 +754,7 @@ describe('order_replace confirm', () => {
         details: { stage: 'cancel_check', canceledOrderNumber: 'ORD-100', newOrderNumber: 'ORD-100-2', cancelChecks: CANCEL_CHECKS, finishWith },
       })
       expect(error.message).toBe(
-        `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ORD-100: a canceled number is burned.`,
+        `REPLACEMENT NOT FINISHED. The cancel of ORD-100 was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ORD-100-2 was NOT created. Check ORD-100 with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100: a canceled number is burned. Before any order_create: look for another replacement of ORD-100 with order_list, and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).`,
       )
       expect((error.details?.finishWith as { check?: string }).check).toBe(
         'order_create refuses a desired shipping date in the past: if 2099-03-01 has passed by then, leave desiredShippingDate out.',
@@ -750,7 +779,7 @@ describe('order_replace confirm', () => {
       details: { stage: 'create', canceledOrderNumber: 'ORD-100', newOrderNumber: 'ORD-100-2', steveErrorCodes: ['DATA_INVALID'], finishWith },
     })
     expect(error.message).toBe(
-      'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled (its number is burned), but Steve refused to create ORD-100-2: Steve rejected the request (HTTP 400): DATA_INVALID: Invalid data. The customer has no live order now. Fix the cause and run order_create with the input in details.finishWith (preview, then confirm). Never re-create under ORD-100.',
+      'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled (its number is burned), but Steve refused to create ORD-100-2: Steve rejected the request (HTTP 400): DATA_INVALID: Invalid data. The customer has no live order now. Fix the cause and run order_create with details.finishWith.input (preview, then confirm). Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list, and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
     )
     expect(h.audit.map((e) => [e.step, e.target, e.outcome])).toEqual([
       ['cancel', 'ORD-100', 'ok'],
@@ -799,7 +828,7 @@ describe('order_replace confirm', () => {
     const error = errorOf(await h.run('order_replace', confirmOf(preview)))
     expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel', finishWith } })
     expect(error.message).toBe(
-      'REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ORD-100, so the new order ORD-100-2 was NOT created. Check ORD-100 with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ORD-100.',
+      'REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ORD-100, so the new order ORD-100-2 was NOT created. Check ORD-100 with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list, and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
     )
     expect(created).toHaveLength(0)
     expect(h.audit.map((e) => [e.step, e.outcome])).toEqual([
@@ -858,7 +887,7 @@ describe('order_replace confirm', () => {
       const error = errorOf(await again.h.run('order_replace', confirmOf(again.preview)))
       expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'cancel_check', cancelChecks: 1, finishWith } })
       expect(error.message).toBe(
-        'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled, but part of it had shipped, so the new order ORD-100-2 was NOT created: a full copy would send shipped goods twice. Check what shipped with order_get, then create what is still missing with order_create (details.finishWith is the full copy; reduce it first). Never re-create under ORD-100.',
+        'REPLACEMENT NOT FINISHED. Order ORD-100 is canceled, but part of it had shipped, so the new order ORD-100-2 was NOT created: a full copy would send shipped goods twice. Check what shipped with order_get, then create what is still missing with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ORD-100. Before any order_create: look for another replacement of ORD-100 with order_list, and check with order_get that nothing of ORD-100 shipped (if part did, create only what is still open).',
       )
       expect(created).toHaveLength(0)
       expect(again.h.audit.map((e) => [e.step, e.outcome])).toEqual([
