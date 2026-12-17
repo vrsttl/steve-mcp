@@ -35,7 +35,7 @@ const READ_TOOLS = [
   'api_budget_status',
 ]
 
-const WRITE_TOOLS = ['product_set_min_stock']
+const WRITE_TOOLS = ['product_set_min_stock', 'product_draft_create', 'product_draft_delete']
 
 describe('TOOLS', () => {
   it('declares every tool once, reads read-only and writes not, each with an env field', () => {
