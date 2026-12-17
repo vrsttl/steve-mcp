@@ -1,41 +1,56 @@
 {
   "name": "steve-mcp",
   "version": "0.0.0",
-  "description": "Unofficial remote MCP server for the niceshops Steve Fulfillment API, on Cloudflare Workers",
-  "license": "UNLICENSED",
+  "description": "Unofficial local MCP server (stdio) for the niceshops Steve Fulfillment API. Not affiliated with niceshops GmbH or Steve.",
+  "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vrsttl/steve-mcp.git"
   },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "steve",
+    "niceshops",
+    "fulfillment"
+  ],
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22"
   },
   "packageManager": "pnpm@10.29.2",
+  "bin": {
+    "steve-mcp": "dist/steve-mcp.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
   "scripts": {
-    "dev": "wrangler dev",
-    "types": "wrangler types",
-    "build": "wrangler deploy --dry-run --outdir dist",
+    "build": "node scripts/build.mjs",
+    "bundle": "node scripts/bundle.mjs",
+    "check:pack": "node scripts/check-pack.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "prepack": "node scripts/build.mjs"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@readme/openapi-parser": "12.0.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "@vrsttl/steve-api-client": "0.1.0",
+    "esbuild": "^0.27.7",
     "msw": "3.0.11",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
-    "wrangler": "4.174.0"
-  },
-  "private": true,
-  "dependencies": {
-    "@cloudflare/workers-oauth-provider": "1.4.2",
-    "@modelcontextprotocol/server": "2.4.0",
-    "@vrsttl/steve-api-client": "0.1.0",
-    "agents": "0.37.0",
     "zod": "^4.6.7"
   }
 }

@@ -1,90 +1,38 @@
 import { describe, expect, it } from 'vitest'
 
-import { createApiKey, revokeApiKey } from '../src/store/api-keys.js'
-import { saveCredentials, signInUser } from '../src/store/tenants.js'
-import {
-  bearerToken,
-  createApiKeyTenantResolver,
-  loadTenantForUser,
-  resolveSteveEnv,
-} from '../src/tenant.js'
-import {
-  bothEnvTenant,
-  noCredentialTenant,
-  prodOnlyTenant,
-  sandboxOnlyTenant,
-} from './fixtures/tenant.fixture.js'
-import { SqliteD1 } from './helpers/d1.js'
-import { testKeyring } from './helpers/keys.js'
-
-function request(authorization?: string): Request {
-  return new Request('https://mcp.example/mcp', {
-    headers: authorization === undefined ? {} : { Authorization: authorization },
-  })
-}
+import { resolveSteveEnv } from '../src/tenant.js'
+import { bothEnvTenant, noCredentialTenant, prodOnlyTenant, sandboxOnlyTenant } from './fixtures/tenant.fixture.js'
 
 describe('resolveSteveEnv', () => {
-  it('defaults to sandbox when the tenant has sandbox credentials', () => {
+  it('uses the requested environment when it has credentials', () => {
+    expect(resolveSteveEnv(bothEnvTenant, 'prod')).toBe('prod')
+    expect(resolveSteveEnv(bothEnvTenant, 'sandbox')).toBe('sandbox')
+  })
+
+  it('uses the configured default environment when none is requested', () => {
+    expect(resolveSteveEnv({ ...bothEnvTenant, defaultEnv: 'prod' })).toBe('prod')
+    expect(resolveSteveEnv({ ...bothEnvTenant, defaultEnv: 'sandbox' })).toBe('sandbox')
+  })
+
+  it('falls back to the sandbox, then production, without a default', () => {
     expect(resolveSteveEnv(bothEnvTenant)).toBe('sandbox')
+    expect(resolveSteveEnv(prodOnlyTenant)).toBe('prod')
     expect(resolveSteveEnv(sandboxOnlyTenant)).toBe('sandbox')
   })
 
-  it('falls back to prod when there is no sandbox', () => {
-    expect(resolveSteveEnv(prodOnlyTenant)).toBe('prod')
+  it('refuses an environment without credentials and names the variables to set', () => {
+    expect(() => resolveSteveEnv(sandboxOnlyTenant, 'prod')).toThrow(
+      expect.objectContaining({
+        code: 'no_credentials',
+        message: expect.stringMatching(/no production credentials.*STEVE_PROD_CLIENT_ID.*restart/s),
+      }),
+    )
+    expect(() => resolveSteveEnv(prodOnlyTenant, 'sandbox')).toThrow(
+      expect.objectContaining({ code: 'no_credentials', message: expect.stringMatching(/sandbox \(test\).*STEVE_SANDBOX_CLIENT_ID/s) }),
+    )
   })
 
-  it('honours an explicit env the tenant has', () => {
-    expect(resolveSteveEnv(bothEnvTenant, 'prod')).toBe('prod')
-  })
-
-  it('rejects an explicit env the tenant lacks', () => {
-    expect(() => resolveSteveEnv(prodOnlyTenant, 'sandbox')).toThrow(expect.objectContaining({ code: 'no_credentials' }))
-    expect(() => resolveSteveEnv(sandboxOnlyTenant, 'prod')).toThrow(/production/)
-  })
-
-  it('rejects a tenant without any credentials', () => {
+  it('refuses when nothing is configured', () => {
     expect(() => resolveSteveEnv(noCredentialTenant)).toThrow(expect.objectContaining({ code: 'no_credentials' }))
-  })
-})
-
-describe('bearerToken', () => {
-  it('reads a bearer token case-insensitively and ignores other schemes', () => {
-    expect(bearerToken(request('Bearer  abc '))).toBe('abc')
-    expect(bearerToken(request('bearer abc'))).toBe('abc')
-    expect(bearerToken(request('Basic abc'))).toBeUndefined()
-    expect(bearerToken(request('Bearer '))).toBeUndefined()
-    expect(bearerToken(request())).toBeUndefined()
-  })
-})
-
-describe('loadTenantForUser', () => {
-  it("loads the user's tenant and refuses a tenant the user does not belong to", async () => {
-    const d1 = new SqliteD1()
-    const keyring = await testKeyring()
-    const a = await signInUser(d1.asD1(), 'a@example.com')
-    const b = await signInUser(d1.asD1(), 'b@example.com')
-    expect((await loadTenantForUser(d1.asD1(), keyring, a.id, a.tenantId))?.tenantId).toBe(a.tenantId)
-    expect(await loadTenantForUser(d1.asD1(), keyring, a.id, b.tenantId)).toBeUndefined()
-    expect(await loadTenantForUser(d1.asD1(), keyring, 'usr_gone', a.tenantId)).toBeUndefined()
-  })
-})
-
-describe('createApiKeyTenantResolver', () => {
-  it("maps an API key to its tenant's credentials and nothing else", async () => {
-    const d1 = new SqliteD1()
-    const keyring = await testKeyring()
-    const a = await signInUser(d1.asD1(), 'a@example.com')
-    const b = await signInUser(d1.asD1(), 'b@example.com')
-    await saveCredentials(d1.asD1(), keyring, a.tenantId, 'prod', { clientId: 'a-id', clientSecret: 'a-s', shopCode: 'A' })
-    await saveCredentials(d1.asD1(), keyring, b.tenantId, 'prod', { clientId: 'b-id', clientSecret: 'b-s', shopCode: 'B' })
-    const keyA = await createApiKey(d1.asD1(), { tenantId: a.tenantId, userId: a.id }, 'a')
-    const keyB = await createApiKey(d1.asD1(), { tenantId: b.tenantId, userId: b.id }, 'b')
-    const resolve = createApiKeyTenantResolver(d1.asD1(), keyring)
-    expect((await resolve(request(`Bearer ${keyA.key}`)))?.credentials.prod?.clientId).toBe('a-id')
-    expect((await resolve(request(`Bearer ${keyB.key}`)))?.credentials.prod?.clientId).toBe('b-id')
-    expect(await resolve(request())).toBeUndefined()
-    expect(await resolve(request('Bearer smcp_wrong'))).toBeUndefined()
-    await revokeApiKey(d1.asD1(), a.tenantId, keyA.id)
-    expect(await resolve(request(`Bearer ${keyA.key}`))).toBeUndefined()
   })
 })

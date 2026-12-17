@@ -1,0 +1,201 @@
+{
+  "manifest_version": "0.3",
+  "name": "steve-mcp",
+  "display_name": "Steve Fulfillment (unofficial)",
+  "version": "0.0.0",
+  "description": "Read-only tools for the niceshops Steve Fulfillment API: orders, deliveries, stock, products, inbound deliveries and reports.",
+  "long_description": "Unofficial, not affiliated with niceshops GmbH or Steve. Runs on this computer with your own Steve API credentials, which are only sent to niceshops. Fill in the sandbox, production or both; the server refuses an environment that has no credentials.",
+  "author": {
+    "name": "vrsttl",
+    "url": "https://github.com/vrsttl"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vrsttl/steve-mcp"
+  },
+  "homepage": "https://github.com/vrsttl/steve-mcp",
+  "documentation": "https://github.com/vrsttl/steve-mcp#readme",
+  "support": "https://github.com/vrsttl/steve-mcp/issues",
+  "license": "MIT",
+  "keywords": [
+    "steve",
+    "niceshops",
+    "fulfillment",
+    "3pl",
+    "logistics"
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "server/steve-mcp.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/steve-mcp.js"
+      ],
+      "env": {
+        "STEVE_ENV": "${user_config.environment}",
+        "STEVE_SANDBOX_CLIENT_ID": "${user_config.sandbox_client_id}",
+        "STEVE_SANDBOX_CLIENT_SECRET": "${user_config.sandbox_client_secret}",
+        "STEVE_SANDBOX_SHOP_CODE": "${user_config.sandbox_shop_code}",
+        "STEVE_PROD_CLIENT_ID": "${user_config.prod_client_id}",
+        "STEVE_PROD_CLIENT_SECRET": "${user_config.prod_client_secret}",
+        "STEVE_PROD_SHOP_CODE": "${user_config.prod_shop_code}",
+        "STEVE_ORDERS_PER_14D": "${user_config.orders_per_14d}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "order_get",
+      "description": "Look up one order"
+    },
+    {
+      "name": "order_list",
+      "description": "List orders"
+    },
+    {
+      "name": "delivery_list",
+      "description": "Find deliveries and tracking"
+    },
+    {
+      "name": "delivery_document",
+      "description": "Get a delivery document"
+    },
+    {
+      "name": "delivery_expense_quote",
+      "description": "Shipping price quote"
+    },
+    {
+      "name": "delivery_service_list",
+      "description": "List carriers"
+    },
+    {
+      "name": "stock_get",
+      "description": "Stock levels"
+    },
+    {
+      "name": "product_get",
+      "description": "Look up one product"
+    },
+    {
+      "name": "product_list",
+      "description": "List products"
+    },
+    {
+      "name": "product_journal",
+      "description": "Stock change history"
+    },
+    {
+      "name": "product_draft_list",
+      "description": "List product drafts"
+    },
+    {
+      "name": "supplier_list",
+      "description": "List suppliers"
+    },
+    {
+      "name": "brand_list",
+      "description": "List brands"
+    },
+    {
+      "name": "manufacturer_list",
+      "description": "List manufacturers"
+    },
+    {
+      "name": "product_unit_list",
+      "description": "List content units"
+    },
+    {
+      "name": "country_list",
+      "description": "List shipping countries"
+    },
+    {
+      "name": "packaging_list",
+      "description": "List packaging"
+    },
+    {
+      "name": "inbound_delivery_list",
+      "description": "List incoming deliveries"
+    },
+    {
+      "name": "inbound_delivery_get",
+      "description": "Look up one incoming delivery"
+    },
+    {
+      "name": "report_inventory_movements",
+      "description": "Monthly stock movement report"
+    },
+    {
+      "name": "report_clearing_orders",
+      "description": "Billed orders report"
+    },
+    {
+      "name": "api_budget_status",
+      "description": "Steve request budget"
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=22"
+    }
+  },
+  "user_config": {
+    "environment": {
+      "type": "string",
+      "title": "Default environment",
+      "description": "Used when a request names none: \"sandbox\" (test data) or \"prod\" (live). It must have credentials below.",
+      "required": false,
+      "default": "sandbox"
+    },
+    "sandbox_client_id": {
+      "type": "string",
+      "title": "Sandbox client ID",
+      "description": "Steve API client ID for the sandbox. Leave the three sandbox fields empty to skip the sandbox.",
+      "required": false
+    },
+    "sandbox_client_secret": {
+      "type": "string",
+      "title": "Sandbox client secret",
+      "description": "Steve API client secret for the sandbox.",
+      "required": false,
+      "sensitive": true
+    },
+    "sandbox_shop_code": {
+      "type": "string",
+      "title": "Sandbox shop code",
+      "description": "Your shop code in the Steve sandbox.",
+      "required": false
+    },
+    "prod_client_id": {
+      "type": "string",
+      "title": "Production client ID",
+      "description": "Steve API client ID for production. Leave the three production fields empty to skip production.",
+      "required": false
+    },
+    "prod_client_secret": {
+      "type": "string",
+      "title": "Production client secret",
+      "description": "Steve API client secret for production.",
+      "required": false,
+      "sensitive": true
+    },
+    "prod_shop_code": {
+      "type": "string",
+      "title": "Production shop code",
+      "description": "Your shop code in Steve production.",
+      "required": false
+    },
+    "orders_per_14d": {
+      "type": "number",
+      "title": "Orders per 14 days (optional)",
+      "description": "Raises the request budget shown by api_budget_status (10 000 plus 100 per order). Leave empty to let Steve count them once per session.",
+      "required": false,
+      "min": 0
+    }
+  }
+}

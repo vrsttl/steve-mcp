@@ -5,8 +5,6 @@ import { createBudgetTracker } from '../../src/budget.js'
 import { createClientFactory } from '../../src/steve-client.js'
 import { defineTool, READ_ONLY } from '../../src/tools/define.js'
 import { TOOLS, findTool, runTool } from '../../src/tools/registry.js'
-import { testKeyring } from '../helpers/keys.js'
-import { MemoryKv } from '../helpers/kv.js'
 import { bothEnvTenant, noCredentialTenant, prodOnlyTenant, sandboxOnlyTenant } from '../fixtures/tenant.fixture.js'
 import { call, countTokenCalls, errorOf, json, resultOf, steveGet, useMsw } from '../helpers/steve.js'
 
@@ -135,21 +133,7 @@ describe('createClientFactory', () => {
     expect(factory(bothEnvTenant, 'prod').shopCode).toBe('PRODSHOP')
   })
 
-  it('shares tokens through the KV cache when one is given', async () => {
-    const kv = new MemoryKv()
-    const keyring = await testKeyring()
-    const factory = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
-    steveGet('/stock', () => json({ data: [] }))
-    const outcome = await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: factory })
-    expect(outcome.ok).toBe(true)
-    expect([...kv.data.keys()][0]).toMatch(/^steve-token:tenant-sandbox:sandbox:/)
-    const tokenCalls = countTokenCalls()
-    const again = createClientFactory({ tokenCache: { kv, keyring }, maxAttempts: 1 })
-    expect((await runTool('stock_get', { productNumbers: ['x'] }, { tenant: sandboxOnlyTenant, createClient: again })).ok).toBe(true)
-    expect(tokenCalls()).toBe(0)
-  })
-
-  it('reuses a token across calls in one isolate when there is no KV', async () => {
+  it('reuses a token across calls in one process', async () => {
     steveGet('/stock', () => json({ data: [] }))
     const tokenCalls = countTokenCalls()
     const tenant = { ...sandboxOnlyTenant, credentials: { sandbox: { clientId: 'iso', clientSecret: 's', shopCode: 'S' } } }
@@ -162,7 +146,7 @@ describe('createClientFactory', () => {
 })
 
 describe('api_budget_status', () => {
-  it('compares this instance usage with the cap from the order setting', async () => {
+  it('compares this session usage with the cap from the order setting', async () => {
     const budget = createBudgetTracker()
     await budget.record('tenant-both', 'prod', { 'GET /order': 1_250 })
     const result = resultOf(await call('api_budget_status', { env: 'prod' }, { tenant: bothEnvTenant, budget }))
@@ -176,7 +160,8 @@ describe('api_budget_status', () => {
       remaining: 13_750,
       percentUsed: 8.3,
       byEndpoint: { 'GET /order': 1_250 },
-      note: expect.stringContaining('set by hand'),
+      scope: 'session',
+      note: expect.stringMatching(/^Counts only the requests this steve-mcp process made within the last 14 days \(this session; older requests drop out of the count\)\..*STEVE_ORDERS_PER_14D/),
       countedSince: expect.any(String),
     })
   })
@@ -201,7 +186,7 @@ describe('api_budget_status', () => {
         tenant: sandboxOnlyTenant,
         createClient: createClientFactory({ maxAttempts: 1 }),
         budget: createBudgetTracker(),
-        orderCount: async () => ({ count: 20, source: 'steve', countedAt: '2026-12-15T09:00:00.000Z', stale: true }),
+        orderCount: async () => ({ count: 20, source: 'steve', countedAt: '2026-12-15T09:00:00.000Z' }),
       },
     )
     expect(resultOf(outcome)).toMatchObject({
@@ -209,16 +194,15 @@ describe('api_budget_status', () => {
       ordersSource: 'steve',
       cap: 12_000,
       ordersCountedAt: '2026-12-15T09:00:00.000Z',
-      ordersStale: true,
-      note: expect.stringContaining('once a day'),
+      note: expect.stringContaining('Steve counted the orders once, when first needed in this session'),
     })
   })
 
   it('assumes no orders while the count is unknown', async () => {
     const result = resultOf(await call('api_budget_status', {}))
     expect(result).toMatchObject({ ordersPer14Days: 0, ordersSource: 'none', note: expect.stringContaining('not known yet') })
+    expect(result.note).toContain('STEVE_ORDERS_PER_14D')
     expect(result.ordersCountedAt).toBeUndefined()
-    expect(result.ordersStale).toBeUndefined()
   })
 
   it('still answers when recording the request count fails', async () => {

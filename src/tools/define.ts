@@ -1,7 +1,7 @@
 /**
  * Tool definition shape. Each tool is declared once (name, operator-facing
  * description, zod input schema, MCP annotations, handler) and the adapters
- * expose it over MCP and REST without adding logic.
+ * expose it over MCP without adding logic.
  */
 
 import type { SteveClient, SteveEnv } from '@vrsttl/steve-api-client'
@@ -69,7 +69,7 @@ export function defineTool<S extends z.ZodObject>(def: ToolDefinition<S>): ToolD
   return def
 }
 
-/** A file a tool returns (MCP sends it as an embedded resource, REST as base64 JSON). */
+/** A file a tool returns (MCP sends it as an embedded resource). */
 export interface ToolFile {
   name: string
   mimeType: string

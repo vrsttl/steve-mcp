@@ -43,8 +43,25 @@ jobs:
       - name: Test with coverage
         run: pnpm test:coverage
 
-      - name: Build (wrangler dry run, no deploy)
+      - name: Build the steve-mcp bin
         run: pnpm build
+
+      # Installs the packed tarball into an empty project with an empty npm user
+      # config and no token, then runs `steve-mcp --version`: npx must work from
+      # the public registry alone.
+      - name: Install the packed tarball without registry credentials
+        run: node scripts/check-pack.mjs
+
+      # Builds mcpb/server/, runs `mcpb validate` on the manifest and packs steve-mcp.mcpb.
+      - name: Build and validate the Claude Desktop bundle
+        run: pnpm bundle
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: steve-mcp-mcpb
+          path: steve-mcp.mcpb
+          if-no-files-found: error
 
       # CI-based SonarCloud analysis. Enabled once the SonarCloud project exists
       # (repo variable SONAR_ENABLED=true) and Automatic Analysis is turned off for it.

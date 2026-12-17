@@ -10,27 +10,21 @@
 import { SteveAuthError, SteveError, SteveTransientError, SteveValidationError } from '@vrsttl/steve-api-client'
 import { ZodError } from 'zod'
 
-/** HTTP status the REST adapter answers with for each code. */
-export const TOOL_ERROR_STATUS = {
-  invalid_input: 400,
-  unauthorized: 401,
-  no_credentials: 403,
-  unknown_tool: 404,
-  not_found: 404,
-  method_not_allowed: 405,
-  payload_too_large: 413,
-  steve_rejected_request: 422,
-  result_too_large: 422,
-  file_too_large: 422,
-  steve_rate_limited: 429,
-  internal_error: 500,
-  steve_auth_failed: 502,
-  steve_outcome_unknown: 502,
-  steve_unexpected_response: 502,
-  steve_unavailable: 503,
-} as const
-
-export type ToolErrorCode = keyof typeof TOOL_ERROR_STATUS
+/** Stable error codes a tool call can fail with. */
+export type ToolErrorCode =
+  | 'invalid_input'
+  | 'no_credentials'
+  | 'unknown_tool'
+  | 'not_found'
+  | 'steve_rejected_request'
+  | 'result_too_large'
+  | 'file_too_large'
+  | 'steve_rate_limited'
+  | 'internal_error'
+  | 'steve_auth_failed'
+  | 'steve_outcome_unknown'
+  | 'steve_unexpected_response'
+  | 'steve_unavailable'
 
 export interface ToolErrorBody {
   code: ToolErrorCode
@@ -62,10 +56,6 @@ export class ToolError extends Error {
     if (this.details !== undefined) body.details = this.details
     return body
   }
-}
-
-export function httpStatusFor(code: ToolErrorCode): number {
-  return TOOL_ERROR_STATUS[code]
 }
 
 const UNEXPECTED_RESPONSE = 'Steve sent an answer we could not use. Try again later; if it keeps happening, contact support.'
@@ -169,7 +159,7 @@ export function toToolError(err: unknown): ToolError {
   if (err instanceof SteveAuthError) {
     return new ToolError(
       'steve_auth_failed',
-      'Steve did not accept the API credentials for this environment. Ask an administrator to check the client id and secret.',
+      'Steve did not accept the API credentials for this environment. Check the client ID and secret you configured for it.',
     )
   }
   if (err instanceof SteveTransientError) return fromTransient(err)

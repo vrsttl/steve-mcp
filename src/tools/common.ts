@@ -28,7 +28,7 @@ export const envField = z
   .enum(['sandbox', 'prod'])
   .optional()
   .describe(
-    'Steve environment: "sandbox" (test data) or "prod" (live). Leave empty to use the sandbox when it is set up, otherwise production.',
+    'Steve environment: "sandbox" (test data) or "prod" (live). Leave empty for the default environment (STEVE_ENV).',
   )
 
 export const limitField = z
@@ -197,7 +197,7 @@ export function listAnswer<R>(key: string, rows: R[], next: string | undefined):
   return answer
 }
 
-/** Base64 without Node's Buffer (Workers and Node both have btoa). */
+/** Base64 without Node's Buffer (btoa is a global in Node 16+). */
 export function toBase64(bytes: Uint8Array): string {
   let binary = ''
   const chunk = 0x8000

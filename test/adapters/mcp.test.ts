@@ -89,14 +89,14 @@ describe('MCP adapter', () => {
     })
   })
 
-  it('turns a failure to identify the tenant into a tool error', async () => {
+  it('turns a failure to load the dependencies into a tool error', async () => {
     const client = await connect(async () => {
-      throw new ToolError('unauthorized', 'Sign in again.')
+      throw new ToolError('no_credentials', 'Set the variables.')
     })
     const result = await client.callTool({ name: 'api_budget_status', arguments: {} })
     expect(result.isError).toBe(true)
     expect(JSON.parse(textOf(result as { content: unknown }))).toEqual({
-      error: { code: 'unauthorized', message: 'Sign in again.' },
+      error: { code: 'no_credentials', message: 'Set the variables.' },
     })
   })
 })

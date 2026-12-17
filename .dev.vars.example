@@ -1,7 +1,0 @@
-# Copy to .dev.vars (gitignored) for `wrangler dev`. Never commit real values.
-# 32 random bytes, base64: openssl rand -base64 32
-MASTER_KEY=
-# Brevo REST v3 key (xkeysib-...), sends the sign-in emails.
-BREVO_API_KEY=
-# Local dev: sign-in links and OAuth metadata use this origin.
-PUBLIC_URL=http://localhost:8787
