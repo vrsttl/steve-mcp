@@ -302,6 +302,30 @@ describe('confirm failures', () => {
     expect(network.audit[0]).not.toHaveProperty('httpStatus')
   })
 
+  it('says the outcome is unknown when Steve accepts the write without a usable answer', async () => {
+    const empty = defineWriteTool({
+      name: 'empty_write',
+      title: 'Empty write',
+      description: 'Steve answers 2xx without a body, for tests.',
+      destructive: false,
+      checkWith: 'product_get',
+      fields: { productNumber: idField('Product number.') },
+      async plan(_ctx, input) {
+        return { target: input.productNumber, payload: input, summary: ['Write.'] }
+      },
+      async execute() {
+        requireData(undefined)
+        return {}
+      },
+    })
+    const h = writeHarness({ tools: [empty] })
+    const preview = resultOf(await h.run('empty_write', { env: 'sandbox', productNumber: 'x' }))
+    const error = errorOf(await h.run('empty_write', { env: 'sandbox', confirmation_id: preview.confirmation_id }))
+    expect(error.code).toBe('steve_outcome_unknown')
+    expect(error.message).toContain('product_get')
+    expect(h.audit[0]).toMatchObject({ outcome: 'outcome_unknown', errorCode: 'steve_outcome_unknown' })
+  })
+
   it('treats a rate limit as not applied', async () => {
     const limited = await confirmWith(() => json({}, 429))
     expect(limited.error.code).toBe('steve_rate_limited')

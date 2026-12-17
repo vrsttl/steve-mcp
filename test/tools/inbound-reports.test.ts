@@ -89,6 +89,13 @@ describe('inbound_delivery_get', () => {
     expect(errorOf(await call('inbound_delivery_get', { inboundDeliveryNumber: 'x' })).code).toBe('steve_unexpected_response')
   })
 
+  it('reads the long references inbound_delivery_create accepts', async () => {
+    const long = 'R'.repeat(248)
+    steveGet('/inbound-delivery/:inboundDeliveryNumber', () => json({ ...openInbound, inboundDeliveryNumber: long }))
+    expect(resultOf(await call('inbound_delivery_get', { inboundDeliveryNumber: long })).inboundDelivery.inboundDeliveryNumber).toBe(long)
+    expect(errorOf(await call('inbound_delivery_get', { inboundDeliveryNumber: 'R'.repeat(249) })).code).toBe('invalid_input')
+  })
+
   it('maps an ambiguous number (409) to a rejected request', async () => {
     steveGet('/inbound-delivery/:inboundDeliveryNumber', () => json({ errors: [{ code: 'AMBIGUOUS_INBOUND_DELIVERY' }] }, 409))
     expect(errorOf(await call('inbound_delivery_get', { inboundDeliveryNumber: 'IB' })).code).toBe('steve_rejected_request')
