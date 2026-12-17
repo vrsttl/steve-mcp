@@ -11,18 +11,19 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  # Create the GitHub release and upload steve-mcp.mcpb to it.
-  contents: write
-  # Lets npm exchange a GitHub OIDC token for a short-lived publish token.
-  id-token: write
-  # @vrsttl/steve-api-client (dev dependency) is installed from GitHub Packages.
-  packages: read
+# Granted per job below, each job only what it uses.
+permissions: {}
 
 jobs:
   publish:
     name: Publish to npm
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Lets npm exchange a GitHub OIDC token for a short-lived publish token.
+      id-token: write
+      # @vrsttl/steve-api-client (dev dependency) is installed from GitHub Packages.
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +96,9 @@ jobs:
     name: Attach the bundle to the GitHub release
     needs: publish
     runs-on: ubuntu-latest
+    permissions:
+      # Create the GitHub release and upload steve-mcp.mcpb to it.
+      contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
