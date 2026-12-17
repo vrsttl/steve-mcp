@@ -334,6 +334,13 @@ export const orderCreate = defineWriteTool({
   },
   async execute(ctx, write) {
     const { orderNumber, body } = write.payload
+    const date = body.desiredShippingDate
+    if (typeof date === 'string' && date < viennaToday()) {
+      throw new ToolError(
+        'invalid_input',
+        `The desired shipping date ${date} has passed since the preview. Nothing was sent. Run the preview again with a later date, or leave it out.`,
+      )
+    }
     const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber } }, body })
     writeAnswer(result.data, ['orderNumber', 'status'])
     return { created: true, orderNumber, ...(await readBackCreated(ctx, orderNumber, body)) }
@@ -385,7 +392,7 @@ export const orderCancel = defineWriteTool({
         'Steve reports this order as no longer cancelable, so it will most likely refuse (or open a cancellation request that niceshops must approve by hand).',
       )
     }
-    if ((order.delivery ?? []).length > 0) warnings.push('Part of this order has already shipped; a cancel cannot recall it.')
+    if (hasShipped(order)) warnings.push('Part of this order has already shipped; a cancel cannot recall it.')
     return {
       target: orderNumber,
       payload: { orderNumber },
@@ -410,7 +417,7 @@ export const orderCancel = defineWriteTool({
     }
     const after = await readBackCanceled(ctx, orderNumber)
     return compact({
-      canceled: true,
+      canceled: alreadyCanceled || after.status === 'canceled',
       alreadyCanceled: alreadyCanceled || undefined,
       orderNumber,
       ...after,
@@ -497,7 +504,9 @@ function incomplete(
   message: string,
   extra: Record<string, unknown> = {},
 ): ToolError {
-  return new ToolError('replace_incomplete', message, {
+  const old = payload.orderNumber
+  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list, and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
+  return new ToolError('replace_incomplete', message + recovery, {
     details: {
       stage,
       canceledOrderNumber: payload.orderNumber,
@@ -547,7 +556,7 @@ export const orderReplace = defineWriteTool({
         `Order ${old} is ${status}, so there is nothing to replace. To send the goods, create a new order with order_create.`,
       )
     }
-    if ((original.delivery ?? []).length > 0) {
+    if (hasShipped(original)) {
       throw new ToolError(
         'preflight_failed',
         `Part of order ${old} has already shipped, and a shipment cannot be undone. Replace is only for orders that have not left the warehouse.`,
@@ -681,7 +690,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel',
-      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ${old}.`,
+      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it is still live, nothing changed (run the preview again); only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}.`,
     )
   }
   await step('cancel', old, 'ok')
@@ -700,7 +709,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel_check',
-      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check what shipped with order_get, then create what is still missing with order_create (details.finishWith is the full copy; reduce it first). Never re-create under ${old}.`,
+      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check what shipped with order_get, then create what is still missing with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ${old}.`,
       { cancelChecks: checks },
     )
   }
@@ -717,7 +726,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel_check',
-      `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and the input in details.finishWith. Never re-create under ${old}: a canceled number is burned.`,
+      `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}: a canceled number is burned.`,
       { cancelChecks: checks },
     )
   }
@@ -732,10 +741,10 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
     const lead = `REPLACEMENT NOT FINISHED. Order ${old} is canceled (its number is burned), but`
     const message =
       error.code === 'steve_outcome_unknown'
-        ? `${lead} Steve did not confirm whether ${newOrderNumber} was created. Check with order_get ${newOrderNumber} first. Only if it does not exist, create it with order_create and the input in details.finishWith.`
+        ? `${lead} Steve did not confirm whether ${newOrderNumber} was created. Check with order_get ${newOrderNumber} first. Only if it does not exist, create it with order_create and details.finishWith.input.`
         : error.code === 'already_exists'
-          ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith and another orderNumber (never ${old}).`
-          : `${lead} Steve refused to create ${newOrderNumber}: ${toToolError(err).message} The customer has no live order now. Fix the cause and run order_create with the input in details.finishWith (preview, then confirm). Never re-create under ${old}.`
+          ? `${lead} Steve already has an order ${newOrderNumber}, so this call created nothing. If an earlier attempt timed out it may be this one: check with order_get. If not, run order_create with details.finishWith.input and another orderNumber (never ${old}).`
+          : `${lead} Steve refused to create ${newOrderNumber}: ${toToolError(err).message} The customer has no live order now. Fix the cause and run order_create with details.finishWith.input (preview, then confirm). Never re-create under ${old}.`
     throw incomplete(ctx, payload, 'create', message, compact({ steveErrorCodes: steveErrorCodes(err) }))
   }
   await step('create', newOrderNumber, 'ok')
