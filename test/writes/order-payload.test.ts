@@ -113,6 +113,13 @@ describe('describeChanges of repeated lines', () => {
     expect(describeChanges(before, { deliveryAddress: address, items: [{ productNumber: 'p', count: 4 }] })).toEqual(['Items: p 5 -> 4'])
   })
 
+  it('names every title of a product whose lines had different titles', () => {
+    const before = { deliveryAddress: address, items: [{ productNumber: 'p', count: 2, title: 'Flour' }, { productNumber: 'p', count: 3, title: 'Flour (gift)' }] }
+    expect(describeChanges(before, { deliveryAddress: address, items: [{ productNumber: 'p', count: 5, title: 'Flour' }] })).toEqual([
+      'Items: p title "Flour" + "Flour (gift)" -> "Flour"',
+    ])
+  })
+
   it('names every price group of a product whose lines had different prices', () => {
     const at = (value: number) => ({ value, currencyCode: 'EUR', type: 'gross' as const, vat: 10 })
     const before = { deliveryAddress: address, items: [{ productNumber: 'p', count: 2, price: at(10) }, { productNumber: 'p', count: 3, price: at(20) }] }
