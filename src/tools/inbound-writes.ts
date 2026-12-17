@@ -8,6 +8,29 @@ import { pathReferenceField } from './draft-writes.js'
 import { inboundRow } from './inbound.js'
 import { defineWriteTool, noChange, type ConflictAnswer } from './write.js'
 
+/** The reference of an existing inbound delivery, as long as creation accepts. */
+function inboundReferenceField() {
+  return pathReferenceField('inbound delivery number', 248, 'The inbound delivery number.')
+}
+
+/** Today's date (YYYY-MM-DD) in Austria, where the warehouse is. */
+function viennaToday(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(new Date())
+}
+
+/** A link as shown back: any user name or password Steve stored is dropped. */
+function withoutCredentials(link: string): string {
+  try {
+    const url = new URL(link)
+    if (url.username === '' && url.password === '') return link
+    url.username = ''
+    url.password = ''
+    return url.toString()
+  } catch {
+    return link
+  }
+}
+
 /** Most product lines on one inbound delivery (5 batched product checks of 100). */
 export const MAX_INBOUND_CREATE_LINES = 500
 /** Product lines spelled out in a preview summary. */
@@ -186,7 +209,7 @@ export const inboundDeliveryCreate = defineWriteTool({
         `Steve lists these products with another supplier, so it may refuse them for ${supplierLabel(supplier)} (PRODUCT_COULD_NOT_BE_ADDED_FOR_SUPPLIER): ${otherSupplier.map((p) => `${p.productNumber} (supplier ${p.supplierNumber})`).join(', ')}.`,
       )
     }
-    if (input.expectedDeliveryDate < new Date().toISOString().slice(0, 10)) {
+    if (input.expectedDeliveryDate < viennaToday()) {
       warnings.push('The expected date is in the past.')
     }
     return {
@@ -227,7 +250,7 @@ export const inboundDeliveryCancel = defineWriteTool({
         'Steve cannot cancel this inbound delivery in its current state (for example once the warehouse has started receiving it). Contact niceshops support if it must be stopped.',
     },
   },
-  fields: { inboundDeliveryNumber: idField('The inbound delivery number.') },
+  fields: { inboundDeliveryNumber: inboundReferenceField() },
   async plan(ctx, input) {
     const number = input.inboundDeliveryNumber
     const inbound = await requireInbound(ctx, number)
@@ -290,7 +313,7 @@ export const inboundTrackingUrlAdd = defineWriteTool({
     },
   },
   fields: {
-    inboundDeliveryNumber: idField('The inbound delivery number.'),
+    inboundDeliveryNumber: inboundReferenceField(),
     trackingUrl: z
       .string()
       .trim()
@@ -298,11 +321,11 @@ export const inboundTrackingUrlAdd = defineWriteTool({
       .refine((value) => {
         try {
           const url = new URL(value)
-          return url.protocol === 'https:' || url.protocol === 'http:'
+          return (url.protocol === 'https:' || url.protocol === 'http:') && url.username === '' && url.password === ''
         } catch {
           return false
         }
-      }, 'Use a full http or https link, for example https://carrier.example/track/123.')
+      }, 'Use a full http or https link without a user name or password, for example https://carrier.example/track/123.')
       .describe('The carrier tracking link (absolute http or https URL).'),
   },
   async plan(ctx, input) {
@@ -311,7 +334,7 @@ export const inboundTrackingUrlAdd = defineWriteTool({
     const links = (inbound.trackingUrls ?? []).flatMap((t) => (typeof t.trackingUrl === 'string' ? [t.trackingUrl] : []))
     if (links.includes(input.trackingUrl)) {
       return noChange(number, [`Inbound delivery ${number} already has this tracking link. Nothing to change.`], {
-        trackingUrls: links,
+        trackingUrls: links.map(withoutCredentials),
       })
     }
     const warnings =
@@ -325,7 +348,7 @@ export const inboundTrackingUrlAdd = defineWriteTool({
         `Add the tracking link ${input.trackingUrl} to inbound delivery ${number} (status ${inbound.status}). It then has ${links.length + 1} link(s).`,
       ],
       warnings,
-      details: { inboundDeliveryNumber: number, status: inbound.status, existingTrackingUrls: links },
+      details: { inboundDeliveryNumber: number, status: inbound.status, existingTrackingUrls: links.map(withoutCredentials) },
     }
   },
   async execute(ctx, write) {

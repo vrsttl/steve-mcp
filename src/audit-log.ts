@@ -6,7 +6,7 @@
  * tokens, payloads or addresses.
  */
 
-import { chmod, mkdir, open } from 'node:fs/promises'
+import { mkdir, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -52,12 +52,12 @@ export function createFileAuditLog(
       await mkdir(dirname(path), { recursive: true, mode: 0o700 })
       const file = await open(path, 'a', 0o600)
       try {
+        // The mode given to open only applies to a new file, so tighten an existing one before writing.
+        await file.chmod(0o600)
         await file.appendFile(`${JSON.stringify(entry)}\n`)
       } finally {
         await file.close()
       }
-      // The mode given to open only applies to a new file.
-      await chmod(path, 0o600)
     } catch (err) {
       warn(JSON.stringify({ level: 'warn', event: 'audit.write_failed', errorKind: errorKind(err) }))
     }
