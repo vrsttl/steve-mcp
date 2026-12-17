@@ -259,9 +259,10 @@ Releases publish from GitHub Actions through npm trusted publishing (OIDC): no n
 
 1. Bump the version in all three places: `package.json`, `mcpb/manifest.json` and `SERVER_VERSION` in `src/version.ts`.
 2. Open a PR and merge it.
-3. Tag the merge commit on `main` and push the tag:
+3. Update `main` so `HEAD` is the merge commit, then tag it and push the tag:
 
    ```bash
+   git switch main && git pull --ff-only
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
 
