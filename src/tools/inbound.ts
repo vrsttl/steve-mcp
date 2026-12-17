@@ -8,7 +8,6 @@ import {
   dateTimeField,
   envField,
   fetchPage,
-  idField,
   joinList,
   limitField,
   listAnswer,
@@ -134,7 +133,8 @@ export const inboundDeliveryGet = defineTool({
     'Shows one inbound delivery: status, supplier, expected date, tracking links and, per product, how many units were announced and how many the warehouse has received so far.',
   inputSchema: z.object({
     env: envField,
-    inboundDeliveryNumber: idField('The inbound delivery number.'),
+    // As long as inbound_delivery_create accepts, so a just-created delivery can always be read back.
+    inboundDeliveryNumber: z.string().trim().min(1).max(248).describe('The inbound delivery number.'),
   }),
   annotations: READ_ONLY,
   async handler(ctx, input) {

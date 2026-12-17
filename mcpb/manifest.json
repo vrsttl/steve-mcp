@@ -3,8 +3,8 @@
   "name": "steve-mcp",
   "display_name": "Steve Fulfillment (unofficial)",
   "version": "0.1.0",
-  "description": "Read-only tools for the niceshops Steve Fulfillment API: orders, deliveries, stock, products, inbound deliveries and reports.",
-  "long_description": "Unofficial, not affiliated with niceshops GmbH or Steve. Runs on this computer with your own Steve API credentials, which are only sent to niceshops. Fill in the sandbox, production or both; the server refuses an environment that has no credentials.",
+  "description": "Tools for the niceshops Steve Fulfillment API: read orders, deliveries, stock, products, inbound deliveries and reports; change minimum stock, product drafts and inbound deliveries after a preview and a confirm.",
+  "long_description": "Unofficial, not affiliated with niceshops GmbH or Steve. Runs on this computer with your own Steve API credentials, which are only sent to niceshops. Fill in the sandbox, production or both; the server refuses an environment that has no credentials. Every change is previewed first, needs an explicit confirm and is logged to ~/.steve-mcp/audit.jsonl on this computer.",
   "author": {
     "name": "vrsttl",
     "url": "https://github.com/vrsttl"
@@ -86,6 +86,10 @@
       "description": "Stock change history"
     },
     {
+      "name": "product_stock_check",
+      "description": "Warehouse stock checks"
+    },
+    {
       "name": "product_draft_list",
       "description": "List product drafts"
     },
@@ -132,6 +136,30 @@
     {
       "name": "api_budget_status",
       "description": "Steve request budget"
+    },
+    {
+      "name": "product_set_min_stock",
+      "description": "Set minimum available stock"
+    },
+    {
+      "name": "product_draft_create",
+      "description": "Create a product draft"
+    },
+    {
+      "name": "product_draft_delete",
+      "description": "Delete a product draft"
+    },
+    {
+      "name": "inbound_delivery_create",
+      "description": "Announce an incoming delivery"
+    },
+    {
+      "name": "inbound_delivery_cancel",
+      "description": "Cancel an incoming delivery"
+    },
+    {
+      "name": "inbound_tracking_url_add",
+      "description": "Add a tracking link to an incoming delivery"
     }
   ],
   "compatibility": {

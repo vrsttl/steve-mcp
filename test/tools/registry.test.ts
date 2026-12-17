@@ -10,7 +10,7 @@ import { call, countTokenCalls, errorOf, json, resultOf, steveGet, useMsw } from
 
 useMsw()
 
-const EXPECTED_TOOLS = [
+const READ_TOOLS = [
   'order_get',
   'order_list',
   'delivery_list',
@@ -21,6 +21,7 @@ const EXPECTED_TOOLS = [
   'product_get',
   'product_list',
   'product_journal',
+  'product_stock_check',
   'product_draft_list',
   'supplier_list',
   'brand_list',
@@ -35,15 +36,30 @@ const EXPECTED_TOOLS = [
   'api_budget_status',
 ]
 
+const WRITE_TOOLS = [
+  'product_set_min_stock',
+  'product_draft_create',
+  'product_draft_delete',
+  'inbound_delivery_create',
+  'inbound_delivery_cancel',
+  'inbound_tracking_url_add',
+]
+
 describe('TOOLS', () => {
-  it('declares every read tool once, all read-only, each with an env field', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(EXPECTED_TOOLS)
+  it('declares every tool once, reads read-only and writes not, each with an env field', () => {
+    expect(TOOLS.map((t) => t.name)).toEqual([...READ_TOOLS, ...WRITE_TOOLS])
     for (const tool of TOOLS) {
-      expect(tool.annotations.readOnlyHint).toBe(true)
+      expect(tool.annotations.readOnlyHint).toBe(!WRITE_TOOLS.includes(tool.name))
       expect(tool.description.length).toBeGreaterThan(40)
       expect(tool.title.length).toBeGreaterThan(3)
       expect(Object.keys(tool.inputSchema.shape)).toContain('env')
       expect(tool.description).not.toMatch(/\u2014/)
+    }
+  })
+
+  it('requires the environment on every write', () => {
+    for (const tool of TOOLS.filter((t) => WRITE_TOOLS.includes(t.name))) {
+      expect(tool.inputSchema.shape.env.safeParse(undefined).success, tool.name).toBe(false)
     }
   })
 

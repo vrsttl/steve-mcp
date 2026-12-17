@@ -2,7 +2,7 @@ import { SteveAuthError, SteveError, SteveTransientError, SteveValidationError }
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
-import { ToolError, toToolError } from '../src/errors.js'
+import { ToolError, steveErrorCodes, toToolError } from '../src/errors.js'
 
 describe('toToolError', () => {
   it('passes a ToolError through unchanged', () => {
@@ -145,5 +145,18 @@ describe('ToolError', () => {
       message: 'bad',
       details: { a: 1 },
     })
+  })
+})
+
+describe('steveErrorCodes', () => {
+  it('lists the codes of a rejected request and nothing else', () => {
+    const err = new SteveValidationError('conflict', {
+      reason: 'steve_4xx',
+      httpStatus: 409,
+      steveResponseBody: { errors: [{ code: 'A', message: 'secret street' }, { message: 'no code' }, { code: 'B' }] },
+    })
+    expect(steveErrorCodes(err)).toEqual(['A', 'B'])
+    expect(steveErrorCodes(new SteveTransientError('x', { attempts: 1 }))).toEqual([])
+    expect(steveErrorCodes(undefined)).toEqual([])
   })
 })

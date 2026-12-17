@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -133,5 +135,28 @@ describe('main', () => {
       throw new TypeError('boom')
     })
     expect(() => main(run.io)).toThrow('boom')
+  })
+})
+
+describe('buildDeps', () => {
+  it('logs confirmed writes to STEVE_MCP_AUDIT_LOG and keeps one confirmation store', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'steve-mcp-deps-'))
+    try {
+      const path = join(dir, 'audit.jsonl')
+      const deps = buildDeps(parseConfig({ ...singleSandboxEnv, STEVE_MCP_AUDIT_LOG: path }))
+      await deps.writeAudit!({
+        ts: '2026-12-17T10:00:00.000Z',
+        env: 'sandbox',
+        tool: 't',
+        target: 'p-1',
+        confirmationId: 'a'.repeat(64),
+        outcome: 'ok',
+      })
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ tool: 't', outcome: 'ok' })
+      const saved = deps.confirmations!.save({ tool: 't', env: 'sandbox', target: 'p-1', payload: {}, context: {} })
+      expect(deps.confirmations!.take(saved.id, 't', 'sandbox').id).toBe(saved.id)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

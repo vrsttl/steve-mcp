@@ -2,15 +2,15 @@
 
 > **Unofficial.** This project is not affiliated with, endorsed by, or supported by niceshops GmbH or Steve. "Steve" and "niceshops" are names of their respective owners.
 
-A local Model Context Protocol (MCP) server that gives AI apps read-only tools for the Steve Fulfillment API v2: orders, deliveries, stock, products, inbound deliveries and reports. It runs on your own computer over stdio. Built on `@vrsttl/steve-api-client`.
+A local Model Context Protocol (MCP) server that gives AI apps tools for the Steve Fulfillment API v2: read tools for orders, deliveries, stock, products, inbound deliveries and reports, and write tools (each previewed, then confirmed) for minimum stock, product drafts and inbound deliveries. It runs on your own computer over stdio. Built on `@vrsttl/steve-api-client`.
 
 ## Privacy model
 
-- **Local only.** Each operator runs steve-mcp on their own device with their own niceshops API credentials. There is no hosted server and nothing to sign up for. (A hosted version existed until 2026-12-16 and was retired; its servers and data are deleted.)
+- **Local only.** Each operator runs steve-mcp on their own device with their own niceshops API credentials. There is no hosted server and nothing to sign up for. (An earlier hosted version is retired.)
 - **Your credentials stay with you.** They are read from environment variables (or the Claude Desktop extension settings) and are only ever sent to niceshops, to get a Steve access token. We store nothing and receive nothing.
 - **Tokens live in memory.** The Steve access token is cached in the running process only, never written to disk.
 - **Logs go to stderr** and carry event names, error kinds and status codes, never credentials, tokens or response bodies. The startup line names the configured environments and shop codes only.
-- Every tool is read-only.
+- Read tools only read. Write tools change data in Steve only after a preview and an explicit confirm, and each confirm is logged on this device (see Write tools).
 
 ## Requirements
 
@@ -19,7 +19,7 @@ A local Model Context Protocol (MCP) server that gives AI apps read-only tools f
 
 ## Quick start: npx
 
-Every client starts steve-mcp the same way: `"command": "npx", "args": ["-y", "steve-mcp"]` plus your credentials in `env`. npx downloads the package from the public npm registry; there is nothing to clone or build and no registry setup. (The package is not published yet; this is how it will be installed once it is.)
+Every client starts steve-mcp the same way: `"command": "npx", "args": ["-y", "steve-mcp"]` plus your credentials in `env`. npx downloads the package from the public npm registry; there is nothing to clone or build and no registry setup.
 
 To check it by hand:
 
@@ -169,6 +169,7 @@ STEVE_SHOP_CODE = "YOURSHOP"
 | `STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE` | optional | Sandbox credentials, to serve both environments from one install |
 | `STEVE_PROD_CLIENT_ID`, `STEVE_PROD_CLIENT_SECRET`, `STEVE_PROD_SHOP_CODE` | optional | Production credentials, likewise |
 | `STEVE_ORDERS_PER_14D` | optional | Orders in the last 14 days, for the budget (see Budget) |
+| `STEVE_MCP_AUDIT_LOG` | optional | Absolute path of the write audit log. Default `~/.steve-mcp/audit.jsonl` |
 
 Rules:
 
@@ -176,7 +177,7 @@ Rules:
 - A set with only some of its three values is an error that names the missing variables (never the values).
 - Do not configure the same environment twice (for example `STEVE_CLIENT_*` with `STEVE_ENV=sandbox` plus `STEVE_SANDBOX_*`).
 - Without `STEVE_ENV`, tools default to the sandbox when it is configured, otherwise production.
-- Every tool takes an optional `env` argument (`sandbox` or `prod`). An environment without credentials is refused with a message naming the variables to set.
+- Every read tool takes an optional `env` argument (`sandbox` or `prod`). Write tools require it. An environment without credentials is refused with a message naming the variables to set.
 - Empty values count as unset.
 
 ## One-click for Claude Desktop (.mcpb)
@@ -191,7 +192,9 @@ The server is inside the file, so it needs no npx or internet access to npm.
 
 ## Tools
 
-All are read-only. Each takes an optional `env` (`sandbox` or `prod`); without it the default environment is used (see Configuration). List tools read one Steve page per call (`limit` 1 to 100, default 20) and return a `next` cursor.
+### Read tools
+
+Each takes an optional `env` (`sandbox` or `prod`); without it the default environment is used (see Configuration). List tools read one Steve page per call (`limit` 1 to 100, default 20) and return a `next` cursor.
 
 | Tool | Steve operation |
 |---|---|
@@ -205,6 +208,7 @@ All are read-only. Each takes an optional `env` (`sandbox` or `prod`); without i
 | `product_get` | `GET /product/{productNumber}` |
 | `product_list` | `GET /product` |
 | `product_journal` | `GET /product-journal`, `GET /product/{productNumber}/journal` |
+| `product_stock_check` | `GET /product/{productNumber}/stock-check` |
 | `product_draft_list` | `GET /product-draft` |
 | `supplier_list`, `brand_list`, `manufacturer_list` | `GET /supplier`, `/brand`, `/manufacturer` |
 | `product_unit_list`, `country_list`, `packaging_list` | `GET /product-unit`, `/country`, `/packaging` |
@@ -214,7 +218,38 @@ All are read-only. Each takes an optional `env` (`sandbox` or `prod`); without i
 | `report_clearing_orders` | `GET /report/clearing/orders` |
 | `api_budget_status` | no request, or one `GET /order` per environment per session for the order count |
 
-Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, ...) and a plain message. Tokens and upstream messages are never returned, with one exception: when Steve rejects a request (`steve_rejected_request`), its `errors[].code` and `errors[].message` are shown (up to 5, each cut to 200 characters), never the rest of the response body.
+### Write tools
+
+| Tool | Preview checks (read-only) | Confirm sends |
+|---|---|---|
+| `product_set_min_stock` | the product exists; shows the current value | `PATCH /product/{productNumber}` with `minAvailableStock` only, then reads the product back and reports before and after |
+| `product_draft_create` | the input against the `newProductDraft` schema; no product and no pending draft with that number yet. `listPriceEUR` is required (0 is accepted): the spec marks it optional, but the sandbox refuses a draft without it | `POST /product-draft` |
+| `product_draft_delete` | the draft exists; warns when it is not pending | `DELETE /product-draft/{productDraftId}` |
+| `inbound_delivery_create` | the reference is new; the supplier (by number or name, as `supplier_list` shows it); every product is activated (a draft cannot be announced); warns when Steve lists a product with another supplier | `POST /inbound-delivery/{inboundDeliveryNumber}` |
+| `inbound_delivery_cancel` | the delivery exists; warns when receiving has started | `POST /inbound-delivery/{inboundDeliveryNumber}/cancel` |
+| `inbound_tracking_url_add` | the delivery exists and does not have the link yet; links with a user name or password are refused, and links are shown without a fragment or token-like query values | `POST /inbound-delivery/{inboundDeliveryNumber}/tracking-url` |
+
+`product_draft_delete` and `inbound_delivery_cancel` are marked destructive (`destructiveHint`); every write tool has `readOnlyHint: false`, so apps that ask before such tools run will ask.
+
+There is no tool that changes an existing order, and none for roles or permissions.
+
+How a write works:
+
+1. **Preview.** Call the tool with `env` and its fields, without `confirmation_id`. It checks the input, runs the read-only checks above and answers with a plain-language summary, any warnings and a `confirmation_id`. Nothing changes in Steve. A production preview starts with a warning line.
+2. **Confirm.** Call the same tool again with only `env` and that `confirmation_id`. It sends exactly the payload the preview checked, once.
+
+- `env` is required on every write call; there is no default. A write to an environment without credentials fails before anything is sent.
+- The `confirmation_id` is the SHA-256 of the tool, the environment and the payload. It is kept in memory for 10 minutes and works once. An expired, used or unknown id, or one for another tool or environment, is refused (`confirmation_invalid`); run the preview again. Restarting the app forgets every pending preview. Previewing the exact same change again gives the same id and allows one more confirm, since the id names the change, not the preview.
+- When the preview finds nothing to change (the value is already set, the link is already there), it says so and hands out no `confirmation_id`.
+- When Steve does not confirm a write (a timeout, a lost connection or a server error), the answer is `steve_outcome_unknown` and names the read tool to check with. Such a write is never retried blindly; check first.
+- Steve's documented conflicts get their own message: `already_exists` (draft, product or inbound delivery number taken), `steve_conflict` (for example `INBOUND_DELIVERY_NOT_CANCELABLE`, `AMBIGUOUS_INBOUND_DELIVERY`, `PRODUCT_DRAFT_NOT_DELETABLE`). Canceling a delivery Steve reports as already canceled counts as done. Failed pre-flight checks answer `preflight_failed`.
+- Previews and confirms count against the request budget like any other call.
+
+**Audit log.** Every confirm attempt is appended as one JSON line to `~/.steve-mcp/audit.jsonl` (or `STEVE_MCP_AUDIT_LOG`), created with file mode 0600 in a 0700 folder. An entry holds the time, environment, tool, the record changed (product number, draft id or inbound delivery number), the `confirmation_id`, the outcome (`ok`, `rejected`, `outcome_unknown`, `failed`, `confirmation_invalid`) and Steve's error codes. It never holds credentials, tokens, request bodies, Steve's messages or addresses. If the file cannot be written, the write still runs and a warning goes to stderr.
+
+### Errors
+
+Errors carry a stable `code` (`invalid_input`, `not_found`, `no_credentials`, `steve_auth_failed`, `steve_rate_limited`, `steve_unavailable`, `steve_rejected_request`, `steve_outcome_unknown`, `confirmation_invalid`, `preflight_failed`, `already_exists`, `steve_conflict`, ...) and a plain message. Tokens and upstream messages are never returned, with one exception: when Steve rejects a request (`steve_rejected_request`), its `errors[].code` and `errors[].message` are shown (up to 5, each cut to 200 characters), never the rest of the response body.
 
 ## Budget
 
@@ -232,10 +267,12 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 | `No Steve credentials are configured` | Set one full set: `STEVE_CLIENT_ID`, `STEVE_CLIENT_SECRET`, `STEVE_SHOP_CODE`. |
 | `Incomplete Steve credentials: also set ...` | Add the named variable; a set needs all three values. |
 | `needs Node.js 22 or newer` | Update Node.js. MCP apps use the `node`/`npx` on their PATH, which may differ from your terminal's. |
-| `npm error 404` from npx | The package name is wrong or not published yet. Run `npm view steve-mcp version` to check. |
-| Tool error `no_credentials` | The tool asked for an environment you did not configure. Add its set and restart the app, or leave `env` empty. |
+| `npm error 404` from npx | The package name is misspelled. Run `npm view steve-mcp version` to check. |
+| Tool error `no_credentials` | The tool asked for an environment you did not configure. Add its set and restart the app. For a read tool you can also leave `env` empty; write tools always need it. |
 | Tool error `steve_auth_failed` | Steve rejected the client ID or secret for that environment. Sandbox and production use different credentials. |
 | Tool error `steve_rate_limited` | Wait for the time given in `retryAfterSeconds`, and check `api_budget_status`. |
+| Tool error `confirmation_invalid` | The preview expired (10 minutes), was already confirmed, was for another environment or tool, or the app restarted. Run the preview again. |
+| Tool error `steve_outcome_unknown` | Steve may or may not have applied the write. Check with the read tool the message names before doing anything else. |
 | Changed a setting but nothing happens | MCP apps read the configuration when they start the server: restart the app (or reload the server). |
 
 ## Development

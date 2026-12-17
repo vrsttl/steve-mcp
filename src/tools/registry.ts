@@ -6,13 +6,16 @@
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
 
+import { noopWriteAudit, type WriteAuditSink } from '../audit-log.js'
 import { createBudgetTracker, type BudgetTracker } from '../budget.js'
+import { createConfirmationStore, type ConfirmationStore } from '../confirmations.js'
 import { ToolError, toToolError, type ToolErrorBody } from '../errors.js'
 import { errorKind } from '../logger.js'
 import { overrideOnlyCounter, type OrderCounter } from '../order-count.js'
 import { resolveSteveEnv, type Tenant } from '../tenant.js'
 import { apiBudgetStatus } from './budget-status.js'
 import { deliveryDocument, deliveryList } from './deliveries.js'
+import { productDraftCreate, productDraftDelete } from './draft-writes.js'
 import { noopAudit, type AuditEvent, type AuditSink, type ReadClient, type ToolDefinition } from './define.js'
 import {
   brandList,
@@ -24,11 +27,13 @@ import {
   supplierList,
 } from './drafts.js'
 import { inboundDeliveryGet, inboundDeliveryList } from './inbound.js'
+import { inboundDeliveryCancel, inboundDeliveryCreate, inboundTrackingUrlAdd } from './inbound-writes.js'
+import { productSetMinStock } from './min-stock.js'
 import { orderGet, orderList } from './orders.js'
 import { productGet, productJournal, productList } from './products.js'
 import { deliveryExpenseQuote, deliveryServiceList } from './quotes.js'
 import { reportClearingOrders, reportInventoryMovements } from './reports.js'
-import { stockGet } from './stock.js'
+import { productStockCheck, stockGet } from './stock.js'
 
 export const TOOLS: readonly ToolDefinition[] = [
   orderGet,
@@ -41,6 +46,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   productGet,
   productList,
   productJournal,
+  productStockCheck,
   productDraftList,
   supplierList,
   brandList,
@@ -53,6 +59,12 @@ export const TOOLS: readonly ToolDefinition[] = [
   reportInventoryMovements,
   reportClearingOrders,
   apiBudgetStatus,
+  productSetMinStock,
+  productDraftCreate,
+  productDraftDelete,
+  inboundDeliveryCreate,
+  inboundDeliveryCancel,
+  inboundTrackingUrlAdd,
 ]
 
 export function findTool(name: string, tools: readonly ToolDefinition[] = TOOLS): ToolDefinition | undefined {
@@ -67,10 +79,13 @@ export interface ToolDeps {
   audit?: AuditSink
   budget?: BudgetTracker
   orderCount?: OrderCounter
+  confirmations?: ConfirmationStore
+  writeAudit?: WriteAuditSink
 }
 
-/** Used when no tracker is given (tests). */
+/** Used when no tracker or store is given (tests). */
 const fallbackBudget = createBudgetTracker()
+const fallbackConfirmations = createConfirmationStore()
 
 /** On success, `env` names the Steve environment that answered. */
 export type ToolOutcome = { ok: true; env: SteveEnv; result: unknown } | { ok: false; error: ToolErrorBody }
@@ -119,7 +134,19 @@ export async function runTool(
     let result: unknown
     try {
       const orderCount = () => orderCounter(deps.tenant, steveEnv, steve)
-      result = await tool.handler({ steve, tenant: deps.tenant, env: steveEnv, audit, budget, orderCount }, input)
+      result = await tool.handler(
+        {
+          steve,
+          tenant: deps.tenant,
+          env: steveEnv,
+          audit,
+          budget,
+          orderCount,
+          confirmations: deps.confirmations ?? fallbackConfirmations,
+          writeAudit: deps.writeAudit ?? noopWriteAudit,
+        },
+        input,
+      )
     } finally {
       await safeRecord(budget, tenantId, steveEnv, steve.requestCounts())
     }
