@@ -80,6 +80,13 @@ describe('parseConfig', () => {
     expect(parseConfig({ ...singleSandboxEnv, STEVE_ORDERS_PER_14D: '0' }).ordersPer14Days).toBe(0)
   })
 
+  it('reads an absolute audit log path', () => {
+    expect(parseConfig({ ...singleSandboxEnv, STEVE_MCP_AUDIT_LOG: ' /var/log/steve/audit.jsonl ' }).auditLogPath).toBe(
+      '/var/log/steve/audit.jsonl',
+    )
+    expect(parseConfig(singleSandboxEnv)).not.toHaveProperty('auditLogPath')
+  })
+
   it('accepts a loopback test API origin and derives both Steve URLs from it', () => {
     const config = parseConfig({ ...singleSandboxEnv, STEVE_MCP_TEST_API_URL: 'http://127.0.0.1:4010/' })
     expect(config.apiOverride).toEqual({ baseUrl: 'http://127.0.0.1:4010/v2', tokenUrl: 'http://127.0.0.1:4010/oauth/token' })
@@ -128,6 +135,12 @@ describe('parseConfig errors', () => {
         /STEVE_ORDERS_PER_14D must be a whole number/,
       )
     }
+  })
+
+  it('refuses a relative audit log path', () => {
+    expect(configError({ ...singleSandboxEnv, STEVE_MCP_AUDIT_LOG: 'audit.jsonl' }).message).toBe(
+      'STEVE_MCP_AUDIT_LOG must be an absolute file path.',
+    )
   })
 
   it('refuses a test API origin that is not plain http on loopback', () => {

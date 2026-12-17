@@ -3,11 +3,13 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 
+import type { WriteAuditEntry } from '../../src/audit-log.js'
 import { createBudgetTracker, type BudgetTracker } from '../../src/budget.js'
+import { createConfirmationStore } from '../../src/confirmations.js'
 import { createClientFactory } from '../../src/steve-client.js'
 import type { Tenant } from '../../src/tenant.js'
-import type { AuditSink } from '../../src/tools/define.js'
-import { runTool, type ToolOutcome } from '../../src/tools/registry.js'
+import type { AuditSink, ToolDefinition } from '../../src/tools/define.js'
+import { TOOLS, runTool, type ToolOutcome } from '../../src/tools/registry.js'
 import { sandboxOnlyTenant } from '../fixtures/tenant.fixture.js'
 
 export const BASE: Record<SteveEnv, string> = {
@@ -111,4 +113,68 @@ export function rawQuery(url: URL): Record<string, string> {
     out[decodeURIComponent(part.slice(0, eq))] = part.slice(eq + 1)
   }
   return out
+}
+
+export interface SteveRequest {
+  url: URL
+  body: unknown
+}
+
+/**
+ * Mock the token endpoint plus one route of any method (MSW path syntax).
+ * Returns the requests the route received, with their JSON bodies.
+ */
+export function steveRoute(
+  method: 'get' | 'post' | 'patch' | 'delete',
+  path: string,
+  respond: (req: SteveRequest) => Response | Promise<Response>,
+  env: SteveEnv = 'sandbox',
+): SteveRequest[] {
+  const requests: SteveRequest[] = []
+  server.use(
+    http.post(TOKEN_URL[env], () => HttpResponse.json({ access_token: 'tok', token_type: 'Bearer', expires_in: 3600 })),
+    http[method](`${BASE[env]}${path}`, async ({ request }) => {
+      const text = await request.text()
+      const req = { url: new URL(request.url), body: text === '' ? undefined : JSON.parse(text) }
+      requests.push(req)
+      return respond(req)
+    }),
+  )
+  return requests
+}
+
+export interface WriteHarnessOptions {
+  tenant?: Tenant
+  now?: () => number
+  tools?: readonly ToolDefinition[]
+}
+
+/** Runs tools with one shared confirmation store, budget and an in-memory audit log. */
+export function writeHarness(opts: WriteHarnessOptions = {}) {
+  const confirmations = createConfirmationStore(opts.now)
+  const audit: WriteAuditEntry[] = []
+  const budget = createBudgetTracker()
+  const tenant = opts.tenant ?? sandboxOnlyTenant
+  const run = (name: string, input: unknown) =>
+    runTool(
+      name,
+      input,
+      {
+        tenant,
+        createClient: createClientFactory({ maxAttempts: 1 }),
+        budget,
+        confirmations,
+        writeAudit: async (entry) => {
+          audit.push(entry)
+        },
+      },
+      opts.tools ?? TOOLS,
+    )
+  /** Preview, expect a confirmation_id, then confirm it with the same env. */
+  const previewAndConfirm = async (name: string, input: Record<string, unknown>) => {
+    const preview = resultOf(await run(name, input))
+    if (typeof preview.confirmation_id !== 'string') throw new Error(`no confirmation_id: ${JSON.stringify(preview)}`)
+    return run(name, { env: input.env, confirmation_id: preview.confirmation_id })
+  }
+  return { confirmations, audit, budget, tenantId: tenant.tenantId, run, previewAndConfirm }
 }
