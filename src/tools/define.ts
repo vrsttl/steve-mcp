@@ -7,7 +7,9 @@
 import type { SteveClient, SteveEnv } from '@vrsttl/steve-api-client'
 import type { z } from 'zod'
 
+import type { WriteAuditSink } from '../audit-log.js'
 import type { BudgetTracker } from '../budget.js'
+import type { ConfirmationStore } from '../confirmations.js'
 import type { OrdersEstimate } from '../order-count.js'
 import type { Tenant } from '../tenant.js'
 
@@ -38,6 +40,10 @@ export interface ToolContext {
   budget: BudgetTracker
   /** Orders per 14 days for this tenant and environment (may ask Steve, once a day). */
   orderCount(): Promise<OrdersEstimate>
+  /** Pending previews of write tools (see confirmations.ts). */
+  confirmations: ConfirmationStore
+  /** The local audit log of confirmed writes. */
+  writeAudit: WriteAuditSink
 }
 
 /** MCP tool annotations (hints for clients, not enforcement). */

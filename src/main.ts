@@ -6,10 +6,12 @@
 
 import type { McpServer } from '@modelcontextprotocol/server'
 
+import { createFileAuditLog, defaultAuditLogPath } from './audit-log.js'
 import { createBudgetTracker } from './budget.js'
 import { type ConfigError, describeConfig, localTenant, parseConfig, type EnvVars, type LocalConfig } from './config.js'
 import { jsonLogger } from './logger.js'
 import { createSessionOrderCounter } from './order-count.js'
+import { createConfirmationStore } from './confirmations.js'
 import { createServer } from './server.js'
 import { createClientFactory } from './steve-client.js'
 import type { ToolDeps } from './tools/registry.js'
@@ -32,6 +34,8 @@ export function buildDeps(config: LocalConfig): ToolDeps {
     createClient: createClientFactory({ logger: jsonLogger, apiOverride: config.apiOverride }),
     budget: createBudgetTracker(),
     orderCount: createSessionOrderCounter(),
+    confirmations: createConfirmationStore(),
+    writeAudit: createFileAuditLog(config.auditLogPath ?? defaultAuditLogPath()),
   }
 }
 

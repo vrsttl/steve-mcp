@@ -8,9 +8,13 @@
  *   STEVE_CLIENT_ID, STEVE_CLIENT_SECRET, STEVE_SHOP_CODE
  *   STEVE_SANDBOX_*, STEVE_PROD_* the same three, per environment (optional)
  *   STEVE_ORDERS_PER_14D          orders per 14 days for the budget (optional)
+ *   STEVE_MCP_AUDIT_LOG           absolute path of the write audit log
+ *                                 (optional, default ~/.steve-mcp/audit.jsonl)
  *   STEVE_MCP_TEST_API_URL        tests only: a loopback http origin standing
  *                                 in for both Steve hosts
  */
+
+import { isAbsolute } from 'node:path'
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
 
@@ -22,6 +26,8 @@ export interface LocalConfig {
   defaultEnv: SteveEnv
   credentials: { sandbox?: SteveCredentials; prod?: SteveCredentials }
   ordersPer14Days?: number
+  /** Where confirmed writes are logged; unset means the default (see audit-log.ts). */
+  auditLogPath?: string
   /** Test-only stand-in for the Steve hosts (loopback http). */
   apiOverride?: { baseUrl: string; tokenUrl: string }
 }
@@ -80,6 +86,14 @@ function readOrders(vars: EnvVars): number | undefined {
   return count
 }
 
+function readAuditLogPath(vars: EnvVars): string | undefined {
+  const value = read(vars, 'STEVE_MCP_AUDIT_LOG')
+  if (value !== undefined && !isAbsolute(value)) {
+    throw new ConfigError('STEVE_MCP_AUDIT_LOG must be an absolute file path.')
+  }
+  return value
+}
+
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
 function readApiOverride(vars: EnvVars): LocalConfig['apiOverride'] {
@@ -125,6 +139,8 @@ export function parseConfig(vars: EnvVars): LocalConfig {
   const config: LocalConfig = { defaultEnv: envName ?? (credentials.sandbox ? 'sandbox' : 'prod'), credentials }
   const orders = readOrders(vars)
   if (orders !== undefined) config.ordersPer14Days = orders
+  const auditLogPath = readAuditLogPath(vars)
+  if (auditLogPath !== undefined) config.auditLogPath = auditLogPath
   const apiOverride = readApiOverride(vars)
   if (apiOverride) config.apiOverride = apiOverride
   return config

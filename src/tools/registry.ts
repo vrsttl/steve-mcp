@@ -6,7 +6,9 @@
 
 import type { SteveEnv } from '@vrsttl/steve-api-client'
 
+import { noopWriteAudit, type WriteAuditSink } from '../audit-log.js'
 import { createBudgetTracker, type BudgetTracker } from '../budget.js'
+import { createConfirmationStore, type ConfirmationStore } from '../confirmations.js'
 import { ToolError, toToolError, type ToolErrorBody } from '../errors.js'
 import { errorKind } from '../logger.js'
 import { overrideOnlyCounter, type OrderCounter } from '../order-count.js'
@@ -67,10 +69,13 @@ export interface ToolDeps {
   audit?: AuditSink
   budget?: BudgetTracker
   orderCount?: OrderCounter
+  confirmations?: ConfirmationStore
+  writeAudit?: WriteAuditSink
 }
 
-/** Used when no tracker is given (tests). */
+/** Used when no tracker or store is given (tests). */
 const fallbackBudget = createBudgetTracker()
+const fallbackConfirmations = createConfirmationStore()
 
 /** On success, `env` names the Steve environment that answered. */
 export type ToolOutcome = { ok: true; env: SteveEnv; result: unknown } | { ok: false; error: ToolErrorBody }
@@ -119,7 +124,19 @@ export async function runTool(
     let result: unknown
     try {
       const orderCount = () => orderCounter(deps.tenant, steveEnv, steve)
-      result = await tool.handler({ steve, tenant: deps.tenant, env: steveEnv, audit, budget, orderCount }, input)
+      result = await tool.handler(
+        {
+          steve,
+          tenant: deps.tenant,
+          env: steveEnv,
+          audit,
+          budget,
+          orderCount,
+          confirmations: deps.confirmations ?? fallbackConfirmations,
+          writeAudit: deps.writeAudit ?? noopWriteAudit,
+        },
+        input,
+      )
     } finally {
       await safeRecord(budget, tenantId, steveEnv, steve.requestCounts())
     }

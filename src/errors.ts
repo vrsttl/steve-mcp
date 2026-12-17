@@ -25,6 +25,10 @@ export type ToolErrorCode =
   | 'steve_outcome_unknown'
   | 'steve_unexpected_response'
   | 'steve_unavailable'
+  | 'confirmation_invalid'
+  | 'preflight_failed'
+  | 'already_exists'
+  | 'steve_conflict'
 
 export interface ToolErrorBody {
   code: ToolErrorCode
@@ -112,6 +116,12 @@ function steveErrorsOf(body: unknown): SteveErrorSummary[] {
     if (codeText !== undefined || messageText !== undefined) out.push(summary)
   }
   return out
+}
+
+/** Steve's `errors[].code` values of a rejected request (for the audit log), else none. */
+export function steveErrorCodes(err: unknown): string[] {
+  if (!(err instanceof SteveValidationError)) return []
+  return steveErrorsOf(err.steveResponseBody).flatMap((e) => (e.code === undefined ? [] : [e.code]))
 }
 
 function rejected(err: SteveValidationError): ToolError {
