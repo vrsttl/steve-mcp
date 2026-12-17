@@ -661,6 +661,28 @@ describe('order_replace preview', () => {
   })
 })
 
+describe('order_replace preview checks', () => {
+  it('clears an optional address field given as null', async () => {
+    const h = writeHarness()
+    const withCo = { ...liveOrder, customer: { ...liveOrder.customer, deliveryAddress: { ...liveOrder.customer.deliveryAddress, nameLine2: 'c/o Old Tenant' } } }
+    orderBook({ 'ORD-100': withCo })
+    catalog()
+    const preview = resultOf(await h.run('order_replace', { ...replaceInput, deliveryAddress: { nameLine2: null } }))
+    expect(preview.details.shipTo).not.toHaveProperty('nameLine2')
+  })
+
+  it('asks for the items when the copied lines repeat a product', async () => {
+    const h = writeHarness()
+    const twice = { ...liveOrder, orderItems: [...liveOrder.orderItems, { productNumber: 'flour-1kg', count: 1, canceledCount: 0 }] }
+    orderBook({ 'ORD-100': twice })
+    catalog()
+    expect(errorOf(await h.run('order_replace', replaceInput))).toMatchObject({
+      code: 'preflight_failed',
+      message: 'Order ORD-100 has more than one open line for flour-1kg, which order_create cannot take. Give the items for the new order.',
+    })
+  })
+})
+
 describe('order_replace confirm', () => {
   const expectedBody = {
     shopCode: 'SBSHOP',
@@ -678,6 +700,12 @@ describe('order_replace confirm', () => {
     deliveryCosts: replacementInput.deliveryCosts,
     options: { printOrderDocument: false },
   }
+  const canceledNumbered = [
+        { productNumber: 'flour-1kg', count: 3, canceledCount: 3 },
+        { productNumber: 'tomato-400', count: 1, canceledCount: 1 },
+        { productNumber: 'oil-500', count: 2, canceledCount: 2 },
+        { productNumber: 'sticker', count: 1, canceledCount: 1 },
+      ]
   const finishWith = { tool: 'order_create', input: { env: 'sandbox', orderNumber: 'ORD-100-2', ...replacementInput } }
 
   /** Preview a replacement of liveOrder; Steve then shows it canceled unless told otherwise. */
@@ -906,7 +934,7 @@ describe('order_replace confirm', () => {
       orderNumber: 'ORD-100',
       status: 'canceled',
       orderItems: [
-        ...['flour-1kg', 'tomato-400', 'oil-500', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 })),
+        ...canceledNumbered,
         { title: 'line without a number', count: 1, canceledCount: 1 },
       ],
     })
@@ -914,8 +942,9 @@ describe('order_replace confirm', () => {
   })
 
   it('does not take a canceled read-back that leaves out an open line as released', async () => {
-    const numbered = ['flour-1kg', 'tomato-400', 'oil-500', 'sticker'].map((productNumber) => ({ productNumber, count: 1, canceledCount: 1 }))
-    for (const orderItems of [[{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }], numbered]) {
+    const numbered = canceledNumbered
+    const fewer = [{ productNumber: 'flour-1kg', count: 1, canceledCount: 1 }, ...numbered.slice(1), { title: 'line without a number', count: 1, canceledCount: 1 }]
+    for (const orderItems of [[{ productNumber: 'flour-1kg', count: 3, canceledCount: 3 }], numbered, fewer]) {
       const { h, book, preview } = await previewed()
       cancels()
       const created = posts()
@@ -978,6 +1007,40 @@ describe('order_replace confirm', () => {
       expect(errorOf(await again.h.run('order_replace', confirmOf(again.preview))).code).toBe('steve_conflict')
     }
     expect(canceled).toHaveLength(0)
+  })
+
+  it('creates nothing when Steve no longer allows the cancel', async () => {
+    const { h, book, preview } = await previewed()
+    const canceled = cancels()
+    book.orders.set('ORD-100', { ...liveOrder, cancelable: false })
+    expect(errorOf(await h.run('order_replace', confirmOf(preview)))).toMatchObject({
+      code: 'steve_conflict',
+      message: 'Steve no longer allows order ORD-100 to be canceled (this changed after the preview). Nothing was changed. Check with order_get.',
+    })
+    expect(canceled).toHaveLength(0)
+  })
+
+  it('does not send the create when the shipping date passes during the cancel', async () => {
+    const h = writeHarness({ now: () => 0 })
+    const book = orderBook({ 'ORD-100': liveOrder })
+    catalog()
+    const preview = resultOf(await h.run('order_replace', replaceInput))
+    book.reads('ORD-100', canceledLiveOrder)
+    const created = posts()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2099-03-01T10:00:00Z'))
+    cancels(() => {
+      vi.setSystemTime(new Date('2099-03-02T12:00:00Z'))
+      return json(canceledLiveOrder)
+    })
+    try {
+      const error = errorOf(await h.run('order_replace', confirmOf(preview)))
+      expect(error).toMatchObject({ code: 'replace_incomplete', details: { stage: 'create' } })
+      expect(error.message).toContain('the desired shipping date 2099-03-01 has passed, so ORD-100-2 was NOT sent')
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(created).toHaveLength(0)
   })
 
   it('creates nothing when the copied shipping date has passed by the confirm', async () => {

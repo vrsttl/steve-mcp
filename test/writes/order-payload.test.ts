@@ -62,7 +62,12 @@ describe('copyOrder', () => {
     }
     expect(copyOrder(order, '2026-12-17')).toEqual({
       input: { deliveryAddress: bareOrder.customer.deliveryAddress, items: [{ productNumber: 'flour-1kg', count: 2 }] },
-      leftOut: ['the desired shipping date 2026-12-01 (it is in the past)', 'the delivery cost without a title (its price is incomplete)', 'the Amazon order references'],
+      leftOut: [
+        'the price of flour-1kg (it is not a complete gross or net price)',
+        'the desired shipping date 2026-12-01 (it is in the past)',
+        'the delivery cost without a title (its price is incomplete)',
+        'the Amazon order references',
+      ],
     })
     expect(copyOrder({ orderNumber: 'E' }, '2026-12-17')).toEqual({ input: { deliveryAddress: {}, items: [] }, leftOut: [] })
   })
