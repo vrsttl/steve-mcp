@@ -25,6 +25,8 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+const posixModes = process.platform !== 'win32'
+
 describe('createFileAuditLog', () => {
   it('creates the folder and a 0600 file and appends one JSON line per entry', async () => {
     const path = join(dir, 'nested', 'audit.jsonl')
@@ -33,11 +35,14 @@ describe('createFileAuditLog', () => {
     await log({ ...entry, outcome: 'rejected', httpStatus: 409, steveErrorCodes: ['X'] })
     const lines = (await readFile(path, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line))
     expect(lines).toEqual([entry, { ...entry, outcome: 'rejected', httpStatus: 409, steveErrorCodes: ['X'] }])
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
-    expect((await stat(join(dir, 'nested'))).mode & 0o777).toBe(0o700)
+    if (posixModes) {
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+      expect((await stat(join(dir, 'nested'))).mode & 0o777).toBe(0o700)
+    }
   })
 
-  it('tightens an existing file to 0600', async () => {
+  // Windows has no owner/group/other permission bits, so Node reports other modes there.
+  it.skipIf(!posixModes)('tightens an existing file to 0600', async () => {
     const path = join(dir, 'audit.jsonl')
     await writeFile(path, '')
     await chmod(path, 0o644)

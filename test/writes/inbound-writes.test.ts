@@ -429,6 +429,28 @@ describe('inbound_tracking_url_add', () => {
     expect(errorOf(await h.previewAndConfirm('inbound_tracking_url_add', input)).code).toBe('steve_outcome_unknown')
   })
 
+  it('reports an accepted write without a usable answer as outcome unknown', async () => {
+    for (const respond of [() => json({}, 201), () => new Response(null, { status: 200, headers: { 'Content-Length': '0' } })]) {
+      const create = writeHarness()
+      readyToCreate()
+      steveRoute('post', '/inbound-delivery/:inboundDeliveryNumber', respond)
+      expect(errorOf(await create.previewAndConfirm('inbound_delivery_create', createInput)).code).toBe('steve_outcome_unknown')
+      expect(create.audit[0].outcome).toBe('outcome_unknown')
+
+      const cancel = writeHarness()
+      steveRoute('get', '/inbound-delivery/:inboundDeliveryNumber', () => json(openDelivery))
+      steveRoute('post', '/inbound-delivery/:inboundDeliveryNumber/cancel', respond)
+      expect(errorOf(await cancel.previewAndConfirm('inbound_delivery_cancel', { env: 'sandbox', inboundDeliveryNumber: 'IB-7' })).code).toBe(
+        'steve_outcome_unknown',
+      )
+
+      const track = writeHarness()
+      steveRoute('get', '/inbound-delivery/:inboundDeliveryNumber', () => json(openDelivery))
+      steveRoute('post', '/inbound-delivery/:inboundDeliveryNumber/tracking-url', respond)
+      expect(errorOf(await track.previewAndConfirm('inbound_tracking_url_add', input)).code).toBe('steve_outcome_unknown')
+    }
+  })
+
   it('leaves out a missing tracking link id', async () => {
     const h = writeHarness()
     steveRoute('get', '/inbound-delivery/:inboundDeliveryNumber', () => json(openDelivery))

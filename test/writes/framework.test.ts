@@ -256,6 +256,15 @@ describe('confirm', () => {
     )
     expect(error.code).toBe('invalid_input')
     expect(error.message).toContain('productNumber, value')
+    expect(h.audit).toEqual([
+      expect.objectContaining({
+        tool: 'fake_write',
+        target: '(unknown)',
+        confirmationId: preview.confirmation_id,
+        outcome: 'confirmation_invalid',
+        errorCode: 'invalid_input',
+      }),
+    ])
     expect(resultOf(await (mockPatch(), h.run('fake_write', { env: 'sandbox', confirmation_id: preview.confirmation_id }))).done).toBe(
       true,
     )

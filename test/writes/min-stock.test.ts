@@ -142,4 +142,12 @@ describe('product_set_min_stock confirm', () => {
     expect(error.message).toContain('Check with product_get')
     expect(h.audit[0]).toMatchObject({ outcome: 'outcome_unknown', httpStatus: 502 })
   })
+
+  it('reports an unknown outcome when Steve accepts the change without an answer, even if the read-back would work', async () => {
+    const h = writeHarness()
+    productReads(flourWithMin, { ...flourWithMin, minAvailableStock: 20 })
+    steveRoute('patch', '/product/:productNumber', () => new Response(null, { status: 200, headers: { 'Content-Length': '0' } }))
+    expect(errorOf(await h.previewAndConfirm('product_set_min_stock', input(20))).code).toBe('steve_outcome_unknown')
+    expect(h.audit[0].outcome).toBe('outcome_unknown')
+  })
 })
