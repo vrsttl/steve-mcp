@@ -926,6 +926,16 @@ describe('order_replace confirm', () => {
       })
       expect(created).toHaveLength(0)
     }
+    const twoUnnumbered = await previewed({ ...liveOrder, orderItems: [...liveOrder.orderItems, { title: 'second line without a number', count: 1, canceledCount: 0 }] })
+    cancels()
+    const created = posts()
+    twoUnnumbered.book.reads('ORD-100', {
+      orderNumber: 'ORD-100',
+      status: 'canceled',
+      orderItems: [...numbered, { title: 'line without a number', count: 1, canceledCount: 1 }],
+    })
+    expect(errorOf(await twoUnnumbered.h.run('order_replace', confirmOf(twoUnnumbered.preview))).code).toBe('replace_incomplete')
+    expect(created).toHaveLength(0)
   })
 
   it('does not take a canceled read-back without lines as released', async () => {
