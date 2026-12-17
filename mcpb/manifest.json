@@ -136,6 +136,14 @@
     {
       "name": "product_set_min_stock",
       "description": "Set minimum available stock"
+    },
+    {
+      "name": "product_draft_create",
+      "description": "Create a product draft"
+    },
+    {
+      "name": "product_draft_delete",
+      "description": "Delete a product draft"
     }
   ],
   "compatibility": {

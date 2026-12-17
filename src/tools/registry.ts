@@ -15,6 +15,7 @@ import { overrideOnlyCounter, type OrderCounter } from '../order-count.js'
 import { resolveSteveEnv, type Tenant } from '../tenant.js'
 import { apiBudgetStatus } from './budget-status.js'
 import { deliveryDocument, deliveryList } from './deliveries.js'
+import { productDraftCreate, productDraftDelete } from './draft-writes.js'
 import { noopAudit, type AuditEvent, type AuditSink, type ReadClient, type ToolDefinition } from './define.js'
 import {
   brandList,
@@ -57,6 +58,8 @@ export const TOOLS: readonly ToolDefinition[] = [
   reportClearingOrders,
   apiBudgetStatus,
   productSetMinStock,
+  productDraftCreate,
+  productDraftDelete,
 ]
 
 export function findTool(name: string, tools: readonly ToolDefinition[] = TOOLS): ToolDefinition | undefined {
