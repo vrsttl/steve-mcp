@@ -719,7 +719,7 @@ function incomplete(
   extra: Record<string, unknown> = {},
 ): ToolError {
   const old = payload.orderNumber
-  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list (search ${quotedTerms(old)}: one made by order_replace is numbered ${old}-<suffix> and carries "${replacementMarker(old)}" in its notes; a replacement under another number is not found this way), and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
+  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list (search ${quotedTerms(old)}: one made by order_replace is listed there and carries "${replacementMarker(old)}" in its notes; a replacement under an unrelated number is not listed, so check by hand, in the Steve portal or the shop records, that none was made), and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
   return new ToolError('replace_incomplete', message + recovery, {
     details: {
       stage,
@@ -806,6 +806,13 @@ export const orderReplace = defineWriteTool({
           throw new ToolError(
             'preflight_failed',
             `Order ${old} has ${item.productNumber} on lines with different prices (${prices.join('; ')}). Give the price for ${item.productNumber} in items.`,
+          )
+        }
+        const titles = [...new Set(lines.map((line) => (line.title === undefined ? '(none)' : `"${line.title}"`)))]
+        if (item.title === undefined && titles.length > 1) {
+          throw new ToolError(
+            'preflight_failed',
+            `Order ${old} has ${item.productNumber} on lines with different titles (${titles.join('; ')}). Give the title for ${item.productNumber} in items.`,
           )
         }
         return compact({ ...item, title: item.title ?? lines[0]?.title, price: item.price ?? lines[0]?.price }) as ItemInput
@@ -967,7 +974,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel',
-      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line of details.originalLines listed and all its units canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}.`,
+      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line of details.originalLines listed with its ordered count and all its units canceled (its stock released; a bundle line, whose canceled count Steve leaves empty, counts through its component lines), create the new order with order_create and details.finishWith.input. Never re-create under ${old}.`,
     )
   }
   await step('cancel', old, 'ok')
@@ -986,7 +993,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel_check',
-      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check ${old} with order_get and wait until every line of details.originalLines is listed with all its units canceled or delivered (canceled plus delivered equals ordered; only then is its stock released). Then create only what did not ship with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ${old}.`,
+      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check ${old} with order_get and wait until every line of details.originalLines is listed with its ordered count and all its units canceled or delivered (canceled plus delivered equals ordered; a bundle line, whose canceled count Steve leaves empty, counts through its component lines; only then is its stock released). Then create only what did not ship with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ${old}.`,
       { cancelChecks: checks, canceledOrderNumber: old },
     )
   }
@@ -1003,7 +1010,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel_check',
-      `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; only once it shows canceled with every line of details.originalLines listed and all its units canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}: a canceled number is burned.`,
+      `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; only once it shows canceled with every line of details.originalLines listed with its ordered count and all its units canceled (its stock released; a bundle line, whose canceled count Steve leaves empty, counts through its component lines), create the new order with order_create and details.finishWith.input. Never re-create under ${old}: a canceled number is burned.`,
       { cancelChecks: checks },
     )
   }
