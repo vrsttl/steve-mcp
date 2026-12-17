@@ -386,7 +386,12 @@ describe('inbound_tracking_url_add', () => {
     const h = writeHarness()
     steveRoute('get', '/inbound-delivery/:inboundDeliveryNumber', () => json(deliveryWithSecretLink))
     const preview = resultOf(await h.run('inbound_tracking_url_add', input))
-    const shown = ['https://track.example/a', 'not a url', 'https://track.example/c?id=42&access_token=REDACTED&Api-Key=REDACTED']
+    const shown = [
+      'https://track.example/a',
+      '(not a valid link)',
+      'https://track.example/d',
+      'https://track.example/c?id=42&access_token=REDACTED&Api-Key=REDACTED',
+    ]
     expect(preview.details.existingTrackingUrls).toEqual(shown)
     expect(JSON.stringify(preview)).not.toMatch(/hunter/)
     const tokenLink = 'https://track.example/b?ref=9&token=hunter5'

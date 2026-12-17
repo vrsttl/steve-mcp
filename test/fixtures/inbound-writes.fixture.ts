@@ -70,7 +70,8 @@ export const deliveryWithSecretLink = {
   status: 'open',
   trackingUrls: [
     { trackingUrl: 'https://carrier:hunter2@track.example/a', trackingUrlId: 5 },
-    { trackingUrl: 'not a url', trackingUrlId: 6 },
+    { trackingUrl: 'not a url hunter6', trackingUrlId: 6 },
+    { trackingUrl: 'https://track.example/d#access_token=hunter7', trackingUrlId: 8 },
     { trackingUrl: 'https://track.example/c?id=42&access_token=hunter3&Api-Key=hunter4', trackingUrlId: 7 },
   ],
 }
