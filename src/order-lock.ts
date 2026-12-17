@@ -9,13 +9,14 @@
  * however long a running (or suspended) owner holds it; a lock file that cannot
  * be read (left half-written) is stale after the time to live. A stale lock is
  * taken over one contender at a time (under "<lock>.takeover"), which looks
- * again before it removes anything. A release removes the file only while it
- * holds its own token; as only a dead owner's lock is ever taken over, a
- * running owner's file cannot change under it.
+ * again, moves the file aside and removes it only if the moved file is still
+ * the stale one (a live lock that took its place is put back). A file system
+ * error other than a missing file is passed on, never read as a missing owner.
+ * A release removes the file only while it holds its own token.
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rm, stat } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Frees the lock; safe to call more than once. */
@@ -39,13 +40,35 @@ interface LockOwner {
   token: string
 }
 
-async function readOwner(path: string): Promise<LockOwner | undefined> {
+/** What a lock file holds: nothing (gone), its owner, or content that is not an owner (half-written). */
+type LockFile = { kind: 'missing' } | { kind: 'owner'; owner: LockOwner } | { kind: 'malformed'; mtimeMs: number }
+
+function isMissing(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+function parseOwner(raw: string): LockOwner | undefined {
   try {
-    const owner = JSON.parse(await readFile(path, 'utf8')) as Partial<LockOwner>
+    const owner = JSON.parse(raw) as Partial<LockOwner>
     return typeof owner.pid === 'number' && typeof owner.token === 'string' ? (owner as LockOwner) : undefined
   } catch {
     return undefined
   }
+}
+
+/** Only a missing file counts as gone; any other error is passed on. */
+async function lookAt(path: string): Promise<LockFile> {
+  let mtimeMs: number
+  let raw: string
+  try {
+    mtimeMs = (await lstat(path)).mtimeMs
+    raw = await readFile(path, 'utf8')
+  } catch (err) {
+    if (isMissing(err)) return { kind: 'missing' }
+    throw err
+  }
+  const owner = parseOwner(raw)
+  return owner === undefined ? { kind: 'malformed', mtimeMs } : { kind: 'owner', owner }
 }
 
 /** Signal 0 only asks whether the process exists; EPERM means it does, under another user. */
@@ -84,16 +107,40 @@ export function createFileLocks(dir: string, opts: FileLockOptions = {}): OrderL
   const now = opts.now ?? Date.now
 
   const isStale = async (path: string): Promise<boolean> => {
-    const owner = await readOwner(path)
-    if (owner !== undefined) return !isRunning(owner.pid)
-    // Unreadable: half-written, or gone by now (a missing file counts as stale).
-    const info = await stat(path).catch(() => undefined)
-    return info === undefined || now() - info.mtimeMs >= ttlMs
+    const file = await lookAt(path)
+    if (file.kind === 'owner') return !isRunning(file.owner.pid)
+    return file.kind === 'missing' || now() - file.mtimeMs >= ttlMs
+  }
+
+  /**
+   * Removes the file at path if it is stale, and only the file that was checked: it is moved aside
+   * first and checked again there; a live lock that took its place meanwhile is put back.
+   * True when the path is free.
+   */
+  const clearIfStale = async (path: string): Promise<boolean> => {
+    if (!(await isStale(path))) return false
+    const aside = `${path}.${randomUUID()}.aside`
+    try {
+      await rename(path, aside)
+    } catch (err) {
+      if (isMissing(err)) return true
+      throw err
+    }
+    if (await isStale(aside)) {
+      await rm(aside, { force: true })
+      return true
+    }
+    try {
+      await link(aside, path)
+    } finally {
+      await rm(aside, { force: true })
+    }
+    return false
   }
 
   const releaser = (path: string, token: string): ReleaseLock => async () => {
-    const owner = await readOwner(path)
-    if (owner?.token === token) await rm(path, { force: true })
+    const file = await lookAt(path)
+    if (file.kind === 'owner' && file.owner.token === token) await rm(path, { force: true })
   }
 
   return {
@@ -108,11 +155,11 @@ export function createFileLocks(dir: string, opts: FileLockOptions = {}): OrderL
       const takeover = `${path}.takeover`
       if (!(await createExclusive(takeover, content))) {
         // Another contender is taking over; clear its file only if it died doing so.
-        if (await isStale(takeover)) await rm(takeover, { force: true })
+        await clearIfStale(takeover)
         return undefined
       }
       try {
-        if (await isStale(path)) await rm(path, { force: true })
+        if (!(await clearIfStale(path))) return undefined
         return (await createExclusive(path, content)) ? releaser(path, token) : undefined
       } finally {
         await rm(takeover, { force: true })

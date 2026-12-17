@@ -128,16 +128,22 @@ function lineKey(item: NonNullable<Order['orderItems']>[number]): string {
   return `${item.productNumber ?? ''} x ${item.count ?? 0}`
 }
 
-/** Open units per product number ('' for lines without one), and the key (lineKey) of every line. */
-function openUnits(order: Order): { units: Map<string, number>; lines: string[] } {
+/**
+ * Open units per product number ('' for lines without one), the key (lineKey) of every line,
+ * and every line with its ordered count (a line without a product number named by its title).
+ */
+function openUnits(order: Order): { units: Map<string, number>; lines: string[]; original: ReplacePayload['originalLines'] } {
   const units = new Map<string, number>()
   const lines: string[] = []
+  const original: ReplacePayload['originalLines'] = []
   for (const item of order.orderItems ?? []) {
     const key = item.productNumber ?? ''
-    units.set(key, (units.get(key) ?? 0) + (item.count ?? 0) - (item.canceledCount ?? 0))
+    const count = item.count ?? 0
+    units.set(key, (units.get(key) ?? 0) + count - (item.canceledCount ?? 0))
     lines.push(lineKey(item))
+    original.push({ ...(compact({ productNumber: item.productNumber, title: key === '' ? item.title : undefined }) as { productNumber?: string; title?: string }), count })
   }
-  return { units, lines }
+  return { units, lines, original }
 }
 
 /** The open units per product, as text, to see whether the lines changed between preview and confirm. */
@@ -184,7 +190,10 @@ async function withLocks<T>(ctx: ToolContext, locks: readonly Lock[], run: () =>
 
 const ELSEWHERE = 'on this computer (this app or another steve-mcp)'
 
-/** The line order_replace adds to the new order's notes, so a replacement can be found from its notes. */
+/**
+ * The line order_replace adds to the new order's notes. It confirms what a listed order replaces;
+ * Steve's search does not read notes, so a replacement is found by its number only.
+ */
 function replacementMarker(orderNumber: string): string {
   return `[replaces order ${orderNumber}]`
 }
@@ -612,14 +621,19 @@ async function freeSuffix(ctx: ToolContext, base: string, extra: string[]) {
  * -3, ... A number that already ends in -2 to -99 continues its base's series
  * (X-2 is followed by X-3) when Steve has the base order.
  */
-async function nextOrderNumber(ctx: ToolContext, original: string, suffix: string | undefined): Promise<string> {
+/** Refuses a number that leaves no room for "<number>-<suffix>". */
+function assertRoomForSuffix(original: string): void {
   if (original.length + 2 > ORDER_NUMBER_MAX_LENGTH) {
     throw new ToolError(
       'preflight_failed',
       `Order ${original} has ${original.length} characters, so a replacement number (${original}-<suffix>) would be longer than ${ORDER_NUMBER_MAX_LENGTH} characters. order_replace cannot replace it.`,
     )
   }
+}
+
+async function nextOrderNumber(ctx: ToolContext, original: string, suffix: string | undefined): Promise<string> {
   if (suffix !== undefined) {
+    assertRoomForSuffix(original)
     const candidate = `${original}-${suffix}`
     if (candidate.length > ORDER_NUMBER_MAX_LENGTH) {
       throw new ToolError('invalid_input', `${candidate} is longer than ${ORDER_NUMBER_MAX_LENGTH} characters. Use a shorter suffix.`)
@@ -637,6 +651,8 @@ async function nextOrderNumber(ctx: ToolContext, original: string, suffix: strin
     const series = await freeSuffix(ctx, chain[1], [chain[1]])
     if (series.taken.has(chain[1]) && series.free !== undefined) return series.free
   }
+  // A series number (<base>-2) may still have a free sibling of its own length, tried above.
+  assertRoomForSuffix(original)
   const own = await freeSuffix(ctx, original, [])
   if (own.free === undefined) {
     throw new ToolError(
@@ -687,6 +703,12 @@ interface ReplacePayload {
   open: string[]
   /** The open lines of the old order at the preview (openLines). */
   lines: string
+  /** Every line of the old order at the preview with its ordered count, for checking a release by hand. */
+  originalLines: Array<{ productNumber?: string; title?: string; count: number }>
+}
+
+function originalLines(order: Order): ReplacePayload['originalLines'] {
+  return openUnits(order).original
 }
 
 function incomplete(
@@ -697,12 +719,15 @@ function incomplete(
   extra: Record<string, unknown> = {},
 ): ToolError {
   const old = payload.orderNumber
-  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list (search ${quotedTerms(old)}; a replacement is numbered ${old}-<suffix> or carries "${replacementMarker(old)}" in its notes), and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
+  const recovery = ` Before any order_create: look for another replacement of ${old} with order_list (search ${quotedTerms(old)}: one made by order_replace is numbered ${old}-<suffix> and carries "${replacementMarker(old)}" in its notes; a replacement under another number is not found this way), and check with order_get that nothing of ${old} shipped (if part did, create only what is still open).`
   return new ToolError('replace_incomplete', message + recovery, {
     details: {
       stage,
-      canceledOrderNumber: payload.orderNumber,
+      sourceOrderNumber: old,
+      // Only once Steve showed it canceled: the create stage comes after the verified cancel.
+      ...(stage === 'create' ? { canceledOrderNumber: old } : {}),
       newOrderNumber: payload.newOrderNumber,
+      originalLines: payload.originalLines,
       ...extra,
       finishWith: compact({
         tool: 'order_create',
@@ -834,7 +859,7 @@ export const orderReplace = defineWriteTool({
     }
     return {
       target: old,
-      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next, lines: openLines(original), open: lineKeys(original) } satisfies ReplacePayload,
+      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next, lines: openLines(original), open: lineKeys(original), originalLines: originalLines(original) } satisfies ReplacePayload,
       summary: [
         `Replace order ${old} (status ${status}) with the new order ${newOrderNumber}. On confirm: cancel ${old} (this cannot be undone, and ${old} can never be used again), wait until Steve shows it canceled with its stock released, then create ${newOrderNumber} and read it back.`,
         changes.length === 0 ? `No changes against ${old}.` : `Changes against ${old}:`,
@@ -942,7 +967,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel',
-      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}.`,
+      `REPLACEMENT NOT FINISHED. Steve did not confirm the cancel of ${old}, so the new order ${newOrderNumber} was NOT created. Check ${old} with order_get: if it still reads live, the cancel may be pending or may not have reached Steve: check again with order_get before you run the preview again; only once it shows canceled with every line of details.originalLines listed and all its units canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}.`,
     )
   }
   await step('cancel', old, 'ok')
@@ -961,8 +986,8 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel_check',
-      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check ${old} with order_get and wait until every line shows all its units canceled or delivered (canceled plus delivered equals ordered; only then is its stock released). Then create only what did not ship with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ${old}.`,
-      { cancelChecks: checks },
+      `REPLACEMENT NOT FINISHED. Order ${old} is canceled, but part of it had shipped, so the new order ${newOrderNumber} was NOT created: a full copy would send shipped goods twice. Check ${old} with order_get and wait until every line of details.originalLines is listed with all its units canceled or delivered (canceled plus delivered equals ordered; only then is its stock released). Then create only what did not ship with order_create (details.finishWith.input is the full copy; reduce it first). Never re-create under ${old}.`,
+      { cancelChecks: checks, canceledOrderNumber: old },
     )
   }
   const done = checked !== undefined && isCanceled(checked) && releasedSince(checked, payload.open)
@@ -978,7 +1003,7 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
       ctx,
       payload,
       'cancel_check',
-      `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; only once it shows canceled with every line canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}: a canceled number is burned.`,
+      `REPLACEMENT NOT FINISHED. The cancel of ${old} was sent, but after ${CANCEL_CHECKS} checks the order ${seen}. The new order ${newOrderNumber} was NOT created. Check ${old} with order_get; only once it shows canceled with every line of details.originalLines listed and all its units canceled (its stock released), create the new order with order_create and details.finishWith.input. Never re-create under ${old}: a canceled number is burned.`,
       { cancelChecks: checks },
     )
   }

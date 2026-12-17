@@ -160,6 +160,25 @@ describe('createFileLocks', () => {
     expect(await readdir(dir)).toHaveLength(1)
   })
 
+  it('backs off when another lock is created right after the stale one was cleared', async () => {
+    const dir = await lockDir()
+    const path = await lockPath(dir, 'k')
+    await writeFile(path, 'half written')
+    const later = Date.now() + 2 * LOCK_TTL_MS
+    let calls = 0
+    // since, the first look, the look inside the takeover, the look at the moved file: then another lock appears.
+    const locks = createFileLocks(dir, {
+      now: () => {
+        calls += 1
+        if (calls === 4) writeFileSync(path, JSON.stringify({ key: 'k', pid: process.pid, token: 'other' }))
+        return calls === 1 ? Date.now() : later
+      },
+    })
+    expect(await locks.acquire('k')).toBeUndefined()
+    expect(JSON.parse(await readFile(path, 'utf8')).token).toBe('other')
+    expect(await readdir(dir)).toHaveLength(1)
+  })
+
   it('passes on a folder it cannot create', async () => {
     const notADir = join(await lockDir(), 'file')
     await mkdir(join(notADir, '..'), { recursive: true })

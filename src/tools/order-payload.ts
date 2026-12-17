@@ -349,11 +349,15 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
   for (const key of DELIVERY_KEYS) {
     if (a[key] !== b[key]) lines.push(`Delivery address, ${ADDRESS_LABELS[key]}: ${shown(a[key])} -> ${shown(b[key])}`)
   }
-  // Repeated lines of a product (a copied order) count together; price and title are the first line's.
+  // Repeated lines of a product (a copied order) count together; the title is the first line's.
   const old = new Map<string, ItemInput>()
+  const groups = new Map<string, Map<string, number>>()
   for (const item of before.items) {
     const was = old.get(item.productNumber)
     old.set(item.productNumber, was === undefined ? item : { ...was, count: was.count + item.count })
+    const byPrice = groups.get(item.productNumber) ?? new Map<string, number>()
+    byPrice.set(priceText(item.price), (byPrice.get(priceText(item.price)) ?? 0) + item.count)
+    groups.set(item.productNumber, byPrice)
   }
   const next = new Map(after.items.map((i) => [i.productNumber, i]))
   for (const [productNumber, item] of next) {
@@ -362,8 +366,13 @@ export function describeChanges(before: OrderInput, after: OrderInput): string[]
       lines.push(`Items: add ${productNumber} x ${item.count}`)
       continue
     }
-    if (was.count !== item.count) lines.push(`Items: ${productNumber} ${was.count} -> ${item.count}`)
-    if (priceText(was.price) !== priceText(item.price)) {
+    const byPrice = groups.get(productNumber) as Map<string, number>
+    if (byPrice.size > 1) {
+      // Lines at different prices: show every price group, as one total and one price cannot say which units changed.
+      const parts = [...byPrice].map(([price, count]) => `${count} at ${price}`).join(' + ')
+      lines.push(`Items: ${productNumber} ${parts} -> ${item.count} at ${priceText(item.price)}`)
+    } else if (was.count !== item.count) lines.push(`Items: ${productNumber} ${was.count} -> ${item.count}`)
+    if (byPrice.size === 1 && priceText(was.price) !== priceText(item.price)) {
       lines.push(`Items: ${productNumber} price ${priceText(was.price)} -> ${priceText(item.price)}`)
     }
     if (was.title !== item.title) lines.push(`Items: ${productNumber} title ${shown(was.title)} -> ${shown(item.title)}`)
