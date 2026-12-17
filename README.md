@@ -239,7 +239,7 @@ There is no tool for roles or permissions.
 **Orders are never changed in place.** A Steve order is immutable once created; no tool patches it. To change one, `order_replace`:
 
 1. cancels it (`POST /order/{orderNumber}/cancel`),
-2. reads it back, up to 5 times about 2 seconds apart, until Steve shows it `canceled` and every line canceled, which is how the order shows its stock reservation released (Steve's stock references do not name the order; a bundle line, which Steve marks with a canceled count of null, is skipped; any other line without both counts, a read-back without lines, or one that leaves out a line open at the preview, is not released),
+2. reads it back, up to 5 times about 2 seconds apart, until Steve shows it `canceled` and every line canceled, which is how the order shows its stock reservation released (Steve's stock references do not name the order; a bundle line, which Steve marks with a canceled count of null, is skipped; any other line without both counts, a read-back without lines, or one that lists fewer lines than the order had at the preview (lines carry no stable id, so every line counts), is not released),
 3. creates the new order under the next free number, `<number>-2`, `-3`, ... (a number ending in `-2` to `-99` continues its base's series when Steve has the base order), or `<number>-<suffix>` when you give `suffix`,
 4. reads the new order back.
 

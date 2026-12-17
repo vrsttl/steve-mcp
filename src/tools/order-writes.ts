@@ -101,15 +101,16 @@ function reservationReleased(order: Order): boolean {
 }
 
 /**
- * One entry per open line, its product number ('' for a line without one):
- * the lines a canceled read-back must list. A line that cannot be matched
+ * One entry per line of the order, its product number ('' for a line without
+ * one): the lines a canceled read-back must list. Lines carry no stable id, so
+ * every line counts, open or not, and a read-back with fewer lines for any key
  * fails closed.
  */
-function openProducts(order: Order): string[] {
+function lineKeys(order: Order): string[] {
   return openUnits(order).lines
 }
 
-/** Canceled with its stock released, and each line open at the preview matched by its own listed line. */
+/** Canceled with its stock released, and each line of the preview matched by its own listed line. */
 function releasedSince(order: Order, open: readonly string[]): boolean {
   const listed = new Map<string, number>()
   for (const item of order.orderItems ?? []) listed.set(item.productNumber ?? '', (listed.get(item.productNumber ?? '') ?? 0) + 1)
@@ -118,15 +119,14 @@ function releasedSince(order: Order, open: readonly string[]): boolean {
   return reservationReleased(order) && [...wanted].every(([productNumber, lines]) => (listed.get(productNumber) ?? 0) >= lines)
 }
 
-/** Open units per product number ('' for lines without one), and the key of each open line. */
+/** Open units per product number ('' for lines without one), and the key of every line. */
 function openUnits(order: Order): { units: Map<string, number>; lines: string[] } {
   const units = new Map<string, number>()
   const lines: string[] = []
   for (const item of order.orderItems ?? []) {
     const key = item.productNumber ?? ''
-    const open = (item.count ?? 0) - (item.canceledCount ?? 0)
-    units.set(key, (units.get(key) ?? 0) + open)
-    if (open > 0) lines.push(key)
+    units.set(key, (units.get(key) ?? 0) + (item.count ?? 0) - (item.canceledCount ?? 0))
+    lines.push(key)
   }
   return { units, lines }
 }
@@ -519,7 +519,7 @@ interface ReplacePayload {
   body: OrderBody
   /** The order_create input that finishes the replacement by hand. */
   finishWith: OrderInput
-  /** Product numbers open at the preview (openProducts). */
+  /** The key of every line at the preview (lineKeys). */
   open: string[]
   /** The open lines of the old order at the preview (openLines). */
   lines: string
@@ -630,7 +630,7 @@ export const orderReplace = defineWriteTool({
     }
     return {
       target: old,
-      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next, lines: openLines(original), open: openProducts(original) } satisfies ReplacePayload,
+      payload: { orderNumber: old, newOrderNumber, body: prepared.body, finishWith: next, lines: openLines(original), open: lineKeys(original) } satisfies ReplacePayload,
       summary: [
         `Replace order ${old} (status ${status}) with the new order ${newOrderNumber}. On confirm: cancel ${old} (this cannot be undone, and ${old} can never be used again), wait until Steve shows it canceled with its stock released, then create ${newOrderNumber} and read it back.`,
         changes.length === 0 ? `No changes against ${old}.` : `Changes against ${old}:`,
