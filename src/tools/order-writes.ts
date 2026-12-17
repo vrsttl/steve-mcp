@@ -22,6 +22,7 @@ import {
   describeChanges,
   itemsField,
   normalizeAddress,
+  orderBodyObject,
   orderBodyShape,
   orderNotesField,
   units,
@@ -148,6 +149,9 @@ function hasShipped(order: Order): boolean {
 
 /** Replacements running in this process, by environment, shop and order. */
 const replacing = new Set<string>()
+
+/** Order numbers a running write in this process is about to create, by environment and shop. */
+const creating = new Set<string>()
 
 interface ProductRow {
   productNumber?: string
@@ -364,22 +368,38 @@ export const orderCreate = defineWriteTool({
     }
   },
   async execute(ctx, write) {
-    const { orderNumber, body } = write.payload
-    const date = body.desiredShippingDate
-    if (typeof date === 'string' && date < viennaToday()) {
+    const claim = `${ctx.env}:${ctx.steve.shopCode}:${write.payload.orderNumber}`
+    if (creating.has(claim)) {
       throw new ToolError(
-        'invalid_input',
-        `The desired shipping date ${date} has passed since the preview. Nothing was sent. Run the preview again with a later date, or leave it out.`,
+        'steve_conflict',
+        `A replacement running in this app is about to create order ${write.payload.orderNumber}. Nothing was sent. Check with order_get.`,
       )
     }
-    const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber } }, body })
-    writeAnswer(result.data, ['orderNumber', 'status'])
-    return { created: true, orderNumber, ...(await readBackCreated(ctx, orderNumber, body)) }
+    creating.add(claim)
+    try {
+      return await createOrder(ctx, write.payload)
+    } finally {
+      creating.delete(claim)
+    }
   },
 })
 
+async function createOrder(ctx: ToolContext, payload: { orderNumber: string; body: OrderBody }) {
+  const { orderNumber, body } = payload
+  const date = body.desiredShippingDate
+  if (typeof date === 'string' && date < viennaToday()) {
+    throw new ToolError(
+      'invalid_input',
+      `The desired shipping date ${date} has passed since the preview. Nothing was sent. Run the preview again with a later date, or leave it out.`,
+    )
+  }
+  const result = await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber } }, body })
+  writeAnswer(result.data, ['orderNumber', 'status'])
+  return { created: true, orderNumber, ...(await readBackCreated(ctx, orderNumber, body)) }
+}
+
 /** The order as it reads after a cancel: status and whether its stock is released. */
-async function readBackCanceled(ctx: ToolContext, orderNumber: string) {
+async function readBackCanceled(ctx: ToolContext, orderNumber: string, lines: readonly string[]) {
   let order: Order | undefined
   try {
     order = await readOrder(ctx, orderNumber)
@@ -390,7 +410,7 @@ async function readBackCanceled(ctx: ToolContext, orderNumber: string) {
     return { verified: false, message: 'Steve accepted the cancel, but reading the order back failed. Check with order_get.' }
   }
   const canceled = isCanceled(order)
-  const released = reservationReleased(order)
+  const released = releasedSince(order, lines)
   return {
     verified: canceled && released,
     status: order.status,
@@ -426,7 +446,7 @@ export const orderCancel = defineWriteTool({
     if (hasShipped(order)) warnings.push('Part of this order has already shipped; a cancel cannot recall it.')
     return {
       target: orderNumber,
-      payload: { orderNumber },
+      payload: { orderNumber, lines: lineKeys(order) },
       summary: [
         `Cancel order ${orderNumber} (status ${order.status ?? 'unknown'}, ${row.lines} line(s), ${row.units} units). Steve says it ${order.cancelable === true ? 'can still' : 'can no longer'} be canceled. This cannot be undone, and the number ${orderNumber} can never be used again.`,
       ],
@@ -446,7 +466,7 @@ export const orderCancel = defineWriteTool({
       if (!isAlreadyCanceled(err)) throw err
       alreadyCanceled = true
     }
-    const after = await readBackCanceled(ctx, orderNumber)
+    const after = await readBackCanceled(ctx, orderNumber, write.payload.lines)
     return compact({
       canceled: alreadyCanceled || after.status === 'canceled',
       alreadyCanceled: alreadyCanceled || undefined,
@@ -645,6 +665,14 @@ export const orderReplace = defineWriteTool({
         `Order ${old} has more than one open line for ${repeated.productNumber}, which order_create cannot take. Give the items for the new order.`,
       )
     }
+    const parsed = orderBodyObject.safeParse(merged)
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')))]
+      throw new ToolError(
+        'preflight_failed',
+        `The copy of order ${old} would not pass order_create (${fields.join(', ')}). Nothing was changed. Fix the order data or give the missing fields.`,
+      )
+    }
     const local = checkLocally(merged)
     const newOrderNumber = await nextOrderNumber(ctx, old, input.suffix)
     const prepared = await prepareOrder(ctx, local)
@@ -672,14 +700,20 @@ export const orderReplace = defineWriteTool({
     const payload = write.payload
     const { orderNumber: old, newOrderNumber } = payload
     const key = `${ctx.env}:${ctx.steve.shopCode}:${old}`
+    const claim = `${ctx.env}:${ctx.steve.shopCode}:${newOrderNumber}`
     if (replacing.has(key)) {
       throw new ToolError('steve_conflict', `Another replacement of order ${old} is running in this app. Nothing was changed by this one.`)
     }
+    if (creating.has(claim)) {
+      throw new ToolError('steve_conflict', `Another write in this app is creating order ${newOrderNumber}. Nothing was changed. Run the preview again for a new number.`)
+    }
     replacing.add(key)
+    creating.add(claim)
     try {
       return await replaceOrder(ctx, write)
     } finally {
       replacing.delete(key)
+      creating.delete(claim)
     }
   },
 })
@@ -718,6 +752,8 @@ async function replaceOrder(ctx: ToolContext, write: ConfirmedWrite<ReplacePaylo
   if (openLines(current) !== payload.lines) {
     throw new ToolError('steve_conflict', `The lines of order ${old} changed after the preview. Nothing was changed. Run the preview again.`)
   }
+  // A product that became unorderable since the preview would make the create fail after the cancel.
+  await checkProducts(ctx, payload.finishWith.items)
   if (current.cancelable !== true) {
     throw new ToolError(
       'steve_conflict',

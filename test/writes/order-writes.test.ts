@@ -679,7 +679,7 @@ describe('order_replace preview checks', () => {
     const error = errorOf(await h.run('order_replace', replaceInput))
     expect(error.code).toBe('preflight_failed')
     expect(error.message).toBe(
-      'The copy of order ORD-100 would not pass order_create (customer.invoiceAddress.zipCode). Nothing was changed. Fix the order data or give the missing fields.',
+      'The copy of order ORD-100 would not pass order_create (invoiceAddress.zipCode). Nothing was changed. Fix the order data or give the missing fields.',
     )
   })
 
@@ -1033,17 +1033,28 @@ describe('order_replace confirm', () => {
 
   it('keeps order_create off a number a running replacement will use', async () => {
     const h = writeHarness()
-    orderBook({ 'ORD-100': liveOrder })
+    const book = orderBook({ 'ORD-100': liveOrder })
     catalog()
     const replace = resultOf(await h.run('order_replace', replaceInput))
     const create = resultOf(await h.run('order_create', { ...createInput, orderNumber: 'ORD-100-2' }))
+    book.reads('ORD-100', canceledLiveOrder)
     cancels()
     posts(() => json(replacementOrder, 201))
     const [replaced, created] = await Promise.all([h.run('order_replace', confirmOf(replace)), h.run('order_create', confirmOf(create))])
-    expect(replaced.ok).toBe(true)
+    expect(replaced.ok, JSON.stringify(replaced)).toBe(true)
     expect(errorOf(created)).toMatchObject({
       code: 'steve_conflict',
       message: 'A replacement running in this app is about to create order ORD-100-2. Nothing was sent. Check with order_get.',
+    })
+    const second = writeHarness()
+    orderBook({ 'ORD-100': liveOrder })
+    const replace2 = resultOf(await second.run('order_replace', replaceInput))
+    const create2 = resultOf(await second.run('order_create', { ...createInput, orderNumber: 'ORD-100-2' }))
+    const [created2, replaced2] = await Promise.all([second.run('order_create', confirmOf(create2)), second.run('order_replace', confirmOf(replace2))])
+    expect(created2.ok, JSON.stringify(created2)).toBe(true)
+    expect(errorOf(replaced2)).toMatchObject({
+      code: 'steve_conflict',
+      message: 'Another write in this app is creating order ORD-100-2. Nothing was changed. Run the preview again for a new number.',
     })
   })
 

@@ -129,7 +129,7 @@ export const orderBodyShape = {
   deliveryService: deliveryServiceField.optional(),
 }
 
-const orderBodyObject = z.object(orderBodyShape)
+export const orderBodyObject = z.object(orderBodyShape)
 export type OrderInput = z.output<typeof orderBodyObject>
 export type AddressInput = OrderInput['deliveryAddress']
 export type ItemInput = OrderInput['items'][number]
@@ -255,8 +255,12 @@ export function copyOrder(order: OrderLike & Raw, today: string): CopiedOrder {
   const items: ItemInput[] = []
   for (const raw of (order.orderItems ?? []) as Raw[]) {
     const productNumber = str(raw.productNumber)
-    if (productNumber === undefined) continue
     const count = (num(raw.count) ?? 0) - (num(raw.canceledCount) ?? 0)
+    if (productNumber === undefined) {
+      const title = str(raw.title)
+      if (count > 0) leftOut.push(`${title === undefined ? 'a line without a title' : `the line "${title}"`} x ${count} (it has no product number)`)
+      continue
+    }
     if (AUTO_ADDED_PRODUCT_NUMBERS.has(productNumber)) {
       leftOut.push(`the "${productNumber}" line (Steve adds it to every order by itself)`)
       continue
