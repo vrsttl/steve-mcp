@@ -52,7 +52,13 @@ const REGEX_AFTER = /(?:^|[=(,[:;{}?!&|+\-*%<>~^]|=>|(?:^|[^\w$])(?:return|typeo
 
 // `if (x) /re/`: a `)` closing the head of if/while/for/with is followed by a statement, so a `/`
 // right after it starts a regex; after any other `)` it is division.
-const CONTROL_HEAD = /(?:^|[^\w$.])(?:if|while|for|with|for\s+await)$/
+// A member named like a keyword (`obj. if(x)`, `o?.while(x)`) is a call, not a control head.
+const CONTROL_HEAD = /(?:^|[^\w$])(if|while|for\s+await|for|with)$/
+
+function isControlHead(before) {
+  const m = CONTROL_HEAD.exec(before)
+  return m !== null && !before.slice(0, before.length - m[1].length).trimEnd().endsWith('.')
+}
 
 export function stripComments(text) {
   let out = ''
@@ -123,7 +129,7 @@ export function stripComments(text) {
       out += text.slice(i, j)
       i = j
     } else if (c === '(') {
-      parens.push(CONTROL_HEAD.test(out.trimEnd()))
+      parens.push(isControlHead(out.trimEnd()))
       out += c
       i += 1
     } else if (c === ')') {
