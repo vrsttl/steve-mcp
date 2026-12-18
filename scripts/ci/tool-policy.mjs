@@ -30,10 +30,11 @@ export function exclusionReason(operation) {
 }
 
 // `api.POST(`, `api.POST (`, `api['POST'](` and `` api[`POST`]( ``; a method taken without a
-// call right after it (`const write = api.PATCH`) is reported as indirect.
+// call right after it (`const write = api.PATCH`) is reported as indirect. Bracket access needs a
+// receiver, so an array literal such as `['GET']` is not a method.
 const METHODS = 'GET|HEAD|POST|PUT|PATCH|DELETE'
 const CALL = new RegExp(
-  `(?:\\.\\s*(${METHODS})\\b|\\[\\s*(['"\`])(${METHODS})\\2\\s*\\])(?:\\s*\\(\\s*([^,)]*))?`,
+  `(?:\\.\\s*(${METHODS})\\b|(?<=[\\w$)\\]]\\s*)\\[\\s*(['"\`])(${METHODS})\\2\\s*\\])(?:\\s*\\(\\s*([^,)]*))?`,
   'g',
 )
 const INDIRECT = 'a Steve method must be called directly with a literal path so the exclusion scan can check it'
