@@ -9,13 +9,18 @@ inputs:
     description: Task-specific prompt. The shared preamble is prepended.
     required: true
   max_turns:
-    description: Maximum Claude turns.
+    description: Maximum Claude turns. Every caller sets its own budget; the default is a cap.
     required: false
-    default: '100'
+    default: '20'
   model:
-    description: Claude model ID. Single place to change the model for every CI Claude run.
+    description: Claude model ID (callers pass their CLAUDE_MODEL env; same pin as the webshop).
     required: false
     default: claude-opus-5-5
+  system_prompt:
+    description: >-
+      Short task-specific text appended to Claude Code's system prompt: the exact files to read,
+      so a run does not explore the whole repository.
+    required: true
   allowed_bots:
     description: Comma-separated bot actors allowed to trigger the run (e.g. coderabbitai[bot]).
     required: false
@@ -120,6 +125,9 @@ runs:
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
         # Scrub credentials from subprocess environments and isolate their PID namespace.
         CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+        # Read by the pinned claude-code-action (src/entrypoints/run.ts, appendSystemPrompt) and
+        # appended to the claude_code preset. An env value needs no shell quoting in claude_args.
+        APPEND_SYSTEM_PROMPT: ${{ inputs.system_prompt }}
         BASH_DEFAULT_TIMEOUT_MS: '1200000'
         BASH_MAX_TIMEOUT_MS: '1800000'
       with:
@@ -152,3 +160,13 @@ runs:
           ---
 
           ${{ inputs.prompt }}
+
+    # Turns and notional cost (subscription token) of every run, visible in the job summary.
+    # Writes the summary only; no secret is passed to it.
+    - name: Log the Claude usage
+      if: always() && steps.claude.outcome != 'skipped'
+      shell: bash
+      env:
+        EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        LABEL: ${{ github.job }}
+      run: bash "${GITHUB_ACTION_PATH}/../../scripts/claude-usage.sh" "$EXECUTION_FILE"
