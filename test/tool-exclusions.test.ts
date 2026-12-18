@@ -1,0 +1,126 @@
+/**
+ * Hard exclusions (owner decision 2026-12-17, docs/tool-rubric.md): no tool for role or
+ * permission management (/auth), and no tool that changes an existing order in place (only
+ * create and cancel). The scan runs over every tool source and every registered tool, so an
+ * auto-built tool that breaks the rule fails CI.
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+
+import { ALLOWED_ORDER_WRITES, exclusionReason, main, scanSources, scanToolNames } from '../scripts/ci/tool-policy.mjs'
+import { TOOLS } from '../src/tools/registry.js'
+import { badSource, cleanSource } from './fixtures/tool-policy.fixture.js'
+
+const root = join(import.meta.dirname, '..')
+
+function sources(dir: string): { path: string; text: string }[] {
+  return readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.ts'))
+    .map((f) => ({ path: `${dir}/${f}`, text: readFileSync(join(root, dir, f), 'utf8') }))
+}
+
+describe('the registered tools', () => {
+  it('call no excluded endpoint and build no Steve path dynamically', () => {
+    expect(scanSources(sources('src'))).toEqual([])
+  })
+
+  it('include nothing that reads as role or permission management', () => {
+    expect(scanToolNames(TOOLS)).toEqual([])
+  })
+})
+
+describe('exclusionReason', () => {
+  it.each([
+    'GET /auth/role',
+    'POST /auth/role/{roleCode}',
+    'DELETE /auth/permission-role',
+    'GET /auth/permission',
+    'PATCH /order/{orderNumber}',
+    'POST /order/{orderNumber}/partial-delivery',
+    'POST /order/{orderNumber}/cancel-open-order-items',
+    'POST /order/{orderNumber}/cancel-unavailable-order-items',
+    'POST /order/{orderNumber}/reconsign',
+    'POST /order/{orderNumber}/redact',
+    'PUT /order/{number}',
+    'DELETE /order/{orderNumber}',
+  ])('excludes %s', (op) => {
+    expect(exclusionReason(op)).toMatch(/never|in place/)
+  })
+
+  it.each([
+    'POST /order/{orderNumber}',
+    'POST /order/{orderNumber}/cancel',
+    'GET /order/{orderNumber}',
+    'GET /order',
+    'PATCH /product/{productNumber}',
+    'PATCH /shop/{shopId}',
+    'DELETE /product-draft/{productDraftId}',
+    'GET /authority',
+  ])('allows %s', (op) => {
+    expect(exclusionReason(op)).toBeNull()
+  })
+
+  it('names only create and cancel as allowed order writes', () => {
+    expect(ALLOWED_ORDER_WRITES).toEqual(['POST /order/{orderNumber}', 'POST /order/{orderNumber}/cancel'])
+  })
+})
+
+describe('scanSources', () => {
+  it('accepts create, cancel, reads and other writes', () => {
+    expect(scanSources([cleanSource])).toEqual([])
+  })
+
+  it('flags excluded calls, multi-line calls and dynamic paths', () => {
+    const found = scanSources([badSource])
+    expect(found.map((v) => v.call)).toEqual([
+      'PATCH /order/{orderNumber}',
+      'POST /order/{orderNumber}/partial-delivery',
+      'GET /auth/role',
+      'DELETE <dynamic>',
+      'POST <dynamic>',
+    ])
+    expect(found.every((v) => v.path === 'src/tools/bad.ts')).toBe(true)
+    expect(found[3].reason).toMatch(/string literal/)
+  })
+})
+
+describe('scanToolNames', () => {
+  it('flags role and permission tools by name or title', () => {
+    expect(
+      scanToolNames([
+        { name: 'role_create', title: 'Create a role' },
+        { name: 'user_access', title: 'Change permissions' },
+        { name: 'order_get', title: 'Look up an order' },
+      ]),
+    ).toEqual(['role_create', 'user_access'])
+  })
+})
+
+describe('main', () => {
+  const io = (files: { path: string; text: string }[]) => {
+    const out: string[] = []
+    const err: string[] = []
+    return { out, err, io: { listTs: () => files, stdout: (l: string) => out.push(l), stderr: (l: string) => err.push(l) } }
+  }
+
+  it('exits 0 and says so for clean sources', () => {
+    const run = io([cleanSource])
+    expect(main(['src'], run.io)).toBe(0)
+    expect(run.out).toEqual(['tool-policy: no excluded endpoint in src'])
+  })
+
+  it('exits 1 and lists every violation', () => {
+    const run = io([badSource])
+    expect(main(['src'], run.io)).toBe(1)
+    expect(run.err).toHaveLength(5)
+    expect(run.err[0]).toMatch(/^src\/tools\/bad\.ts: PATCH \/order\/\{orderNumber\}: /)
+  })
+
+  it('needs a directory', () => {
+    const run = io([])
+    expect(main([], run.io)).toBe(1)
+    expect(run.err).toEqual(['usage: tool-policy.mjs <src-dir>'])
+  })
+})
