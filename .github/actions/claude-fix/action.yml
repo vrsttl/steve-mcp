@@ -88,6 +88,23 @@ runs:
         SETTINGS=$(jq -cn --argjson allow "$ALLOW" --argjson deny "$DENY" '{permissions: {allow: $allow, deny: $deny}}')
         echo "settings=${SETTINGS}" >> "$GITHUB_OUTPUT"
 
+    # Commands Claude runs (tests, installs) must not read the Claude token from the action's
+    # environment or through /proc. The upstream scrub needs bubblewrap and socat on Linux.
+    - name: Install subprocess isolation
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        for i in 1 2 3; do
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+          echo "apt-get attempt ${i} failed, retrying"
+          sleep 5
+        done
+        command -v bwrap >/dev/null
+        if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+
     - name: Run Claude Code
       id: claude
       uses: anthropics/claude-code-action@c0949c50a78c1ec8ce2647db36629b870e715d0c # v1.0.268
@@ -100,6 +117,8 @@ runs:
         # As in the webshop: a headless run kills background shells after the final result,
         # so background tasks are off and the Bash timeout fits a full coverage run.
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
+        # Scrub credentials from subprocess environments and isolate their PID namespace.
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
         BASH_DEFAULT_TIMEOUT_MS: '1200000'
         BASH_MAX_TIMEOUT_MS: '1800000'
       with:

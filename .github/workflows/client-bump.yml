@@ -194,7 +194,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      id-token: write
     outputs:
       branch: ${{ steps.branch.outputs.name }}
       exists: ${{ steps.branch.outputs.exists }}
@@ -434,7 +433,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     outputs:
       build: ${{ steps.gate.outputs.build }}
       build_count: ${{ steps.gate.outputs.build_count }}
@@ -547,7 +545,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      id-token: write
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       SLUG: ${{ matrix.entry.slug }}

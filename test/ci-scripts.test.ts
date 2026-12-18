@@ -262,6 +262,24 @@ describe('loop-post.sh with a failing post', () => {
   })
 })
 
+describe('loop-post.sh when the threads cannot be read', () => {
+  it('posts no replies, counts the failure and still reports the push as progress', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-out-'))
+    mkdirSync(join(dir, 'replies'))
+    writeFileSync(join(dir, 'replies', '1.md'), 'Fixed.')
+    const rules = [{ match: '^api graphql', exit: 1 }, ...guardThreeReviews]
+    const r = run('loop-post.sh', ['7', 'review', dir, 'true'], rules)
+    expect(r.status).toBe(0)
+    expect(outputs(r.out)).toMatchObject({ replies: '0', failed_posts: '1', stalled: 'false' })
+  })
+
+  it('reports a stalled attempt when nothing was pushed and the threads cannot be re-read', () => {
+    const r = run('loop-post.sh', ['7', 'review', mkdtempSync(join(tmpdir(), 'loop-out-')), 'false'], [{ match: '^api graphql', exit: 1 }])
+    expect(r.status).toBe(1)
+    expect(outputs(r.out).stalled).toBe('true')
+  })
+})
+
 describe('loop-eligible.sh', () => {
   it('lets an open PR through', () => {
     const r = run('loop-eligible.sh', ['7'], eligibleOpen)

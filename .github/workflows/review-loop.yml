@@ -132,7 +132,6 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
-      id-token: write
     outputs:
       ran: ${{ steps.recheck.outputs.work == 'true' && steps.before.outputs.stale != 'true' }}
       pr: ${{ env.LOOP_PR }}
@@ -328,7 +327,6 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
-      id-token: write
     outputs:
       ran: ${{ steps.recheck.outputs.work }}
       pr: ${{ needs.ci-guard.outputs.pr }}
@@ -588,7 +586,6 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
-      id-token: write
     env:
       BASE_REF: ${{ needs.dispatch-guard.outputs.base_ref }}
     outputs:
@@ -743,6 +740,13 @@ jobs:
           echo "asked=true" >> "$GITHUB_OUTPUT"
           OK=$(GITHUB_OUTPUT='' GH_TOKEN="$READ_TOKEN" bash .github/scripts/loop-eligible.sh "$PR" | sed -n 's/^output: ok=//p')
           if [ "$OK" != "true" ]; then exit 0; fi
+          # The request is about the head Claude worked on; once the PR moved on it is dropped
+          # (the new head gets its own attempt) rather than stopping the loop for the new head.
+          NOW=$(GH_TOKEN="$READ_TOKEN" gh pr view "$PR" --json headRefOid --jq '.headRefOid')
+          if [ "$NOW" != "$BEFORE" ]; then
+            echo "::notice::PR #${PR} moved from ${BEFORE} to ${NOW}; dropping Claude's escalation request for the old head"
+            exit 0
+          fi
           head -n 1 "$ASK" > "${RUNNER_TEMP}/reason"
           REASON=$(bash .github/scripts/clean-text.sh "${RUNNER_TEMP}/reason" 300 | tr -d '\r`' | tr -s '[:space:]' ' ')
           bash .github/scripts/loop-guard.sh "$PR" --escalate "Claude asked for a human: ${REASON:-no reason given} (${RUN_URL})"

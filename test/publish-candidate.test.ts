@@ -185,3 +185,39 @@ describe('publish-candidate', () => {
     expect(r.out).toContain('excluded endpoint')
   })
 })
+
+describe('bundle-candidate.sh', () => {
+  const script = join(root, '.github', 'scripts', 'bundle-candidate.sh')
+  const bundleIt = (t: ReturnType<typeof setup>, redact: string) => {
+    const out = join(t.dir, `b-${Math.random().toString(36).slice(2)}`)
+    const r = spawnSync('bash', [script, t.base, out], { cwd: t.author, encoding: 'utf8', env: { PATH: process.env.PATH, REDACT_VALUES: redact } })
+    return { status: r.status, out: r.stdout + r.stderr, dir: out }
+  }
+
+  it('bundles clean commits', () => {
+    const t = setup()
+    commit(t, 'b.txt', 'b\n')
+    const r = bundleIt(t, '  s3cr3t-value  \nab')
+    expect(r.status, r.out).toBe(0)
+    expect(readFileSync(join(r.dir, 'base.sha'), 'utf8').trim()).toBe(t.base)
+    expect(spawnSync('test', ['-s', join(r.dir, 'candidate.bundle')]).status).toBe(0)
+  })
+
+  it('refuses commits that carry a listed value, even when a later commit removes it', () => {
+    const t = setup()
+    commit(t, 'leak.txt', 'token s3cr3t-value\n')
+    commit(t, 'leak.txt', 'gone\n')
+    const r = bundleIt(t, 's3cr3t-value')
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('contains a sandbox credential')
+    expect(spawnSync('test', ['-e', join(r.dir, 'candidate.bundle')]).status).toBe(1)
+  })
+
+  it('writes only base.sha when there is nothing new, and rejects a bad base', () => {
+    const t = setup()
+    const r = bundleIt(t, '')
+    expect(r.status).toBe(0)
+    expect(r.out).toContain('No new commits')
+    expect(spawnSync('bash', [script, 'nope', t.dir], { cwd: t.author }).status).toBe(2)
+  })
+})

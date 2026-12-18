@@ -57,7 +57,11 @@ REPLIES=0
 FAILED=0
 if [ "$KIND" = "review" ] && [ -d "$OUT/replies" ]; then
   THREADS="$TMP/threads.jsonl"
-  GITHUB_OUTPUT='' THREADS_OUT="$THREADS" bash "$HERE/loop-recheck.sh" "$PR" review >/dev/null
+  if ! GITHUB_OUTPUT='' THREADS_OUT="$THREADS" bash "$HERE/loop-recheck.sh" "$PR" review >/dev/null; then
+    echo "::warning::Could not read the CodeRabbit threads; posting no replies this time"
+    : > "$THREADS"
+    FAILED=$((FAILED + 1))
+  fi
   for f in "$OUT"/replies/*.md; do
     [ -f "$f" ] || continue
     ID="$(basename "$f" .md)"
@@ -101,7 +105,7 @@ if [ "$PUSHED" = "true" ] || [ "$ESCALATED" = "true" ]; then
   exit 0
 fi
 if [ "$KIND" = "review" ]; then
-  RECHECK=$(GITHUB_OUTPUT='' bash "$HERE/loop-recheck.sh" "$PR" review)
+  RECHECK=$(GITHUB_OUTPUT='' bash "$HERE/loop-recheck.sh" "$PR" review) || RECHECK=''
   if grep -qx 'output: work=false' <<<"$RECHECK"; then
     echo "No push, but no actionable CodeRabbit thread is left"
     emit stalled false
