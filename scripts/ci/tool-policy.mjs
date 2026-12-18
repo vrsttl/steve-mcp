@@ -50,9 +50,15 @@ function isArrayLiteral(text, index) {
 // regular expression literals are kept as written, comment markers inside them included.
 const REGEX_AFTER = /(?:^|[=(,[:;{}?!&|+\-*%<>~^]|=>|(?:^|[^\w$])(?:return|typeof|case|yield|await|void|in|of|throw|else|do|delete|new|instanceof))$/
 
+// `if (x) /re/`: a `)` closing the head of if/while/for/with is followed by a statement, so a `/`
+// right after it starts a regex; after any other `)` it is division.
+const CONTROL_HEAD = /(?:^|[^\w$.])(?:if|while|for|with|for\s+await)$/
+
 export function stripComments(text) {
   let out = ''
   let i = 0
+  const parens = [] // per open `(`: whether it opens a control-statement head
+  let controlCloseAt = -1 // index in `out` of the last `)` that closed a control head
   const braces = [] // one entry per open `${`: the code brace depth to return to the template at
   let depth = 0
   const blank = (s) => s.replace(/[^\n]/g, ' ')
@@ -81,6 +87,10 @@ export function stripComments(text) {
       depth += 1
     }
   }
+  const regexCanStart = () => {
+    const before = out.trimEnd()
+    return REGEX_AFTER.test(before) || before.length - 1 === controlCloseAt
+  }
   while (i < text.length) {
     const c = text[i]
     const next = text[i + 1]
@@ -100,7 +110,7 @@ export function stripComments(text) {
       i = end
     } else if (c === '`') {
       template(i + 1)
-    } else if (c === '/' && REGEX_AFTER.test(out.trimEnd())) {
+    } else if (c === '/' && regexCanStart()) {
       let j = i + 1
       let inClass = false
       while (j < text.length && text[j] !== '\n') {
@@ -112,6 +122,14 @@ export function stripComments(text) {
       }
       out += text.slice(i, j)
       i = j
+    } else if (c === '(') {
+      parens.push(CONTROL_HEAD.test(out.trimEnd()))
+      out += c
+      i += 1
+    } else if (c === ')') {
+      if (parens.pop()) controlCloseAt = out.length
+      out += c
+      i += 1
     } else if (c === '{') {
       depth += 1
       out += c
