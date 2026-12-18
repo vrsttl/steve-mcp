@@ -29,8 +29,16 @@ inputs:
     description: Subdirectory of the candidate tree to pass to scan (for example src).
     required: false
     default: ''
+  pr:
+    description: PR number whose base is re-read right before the push (with pr_base).
+    required: false
+    default: ''
+  pr_base:
+    description: Base branch the candidate was built for; a PR now targeting another base gets no push.
+    required: false
+    default: ''
   token:
-    description: Bot PAT used only for the push.
+    description: Bot PAT used for the push (and the read-only PR base check right before it).
     required: true
 
 outputs:
@@ -70,6 +78,8 @@ runs:
         COMPARE_REF: ${{ inputs.compare_ref }}
         SCAN: ${{ inputs.scan }}
         SCAN_SUBDIR: ${{ inputs.scan_subdir }}
+        PR: ${{ inputs.pr }}
+        PR_BASE: ${{ inputs.pr_base }}
         TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -124,6 +134,17 @@ runs:
           GIT_INDEX_FILE="${RUNNER_TEMP}/candidate-scan.index" "${G[@]}" checkout-index -a -f --prefix="${TREE}/"
           # shellcheck disable=SC2086  # SCAN is a trusted command line from the workflow
           $SCAN "${TREE}${SCAN_SUBDIR:+/${SCAN_SUBDIR}}"
+        fi
+        # Last check before the push (after setup and scan): a PR retargeted meanwhile must not
+        # receive a candidate built for its old base. A race, like a moved branch.
+        if [ -n "${PR_BASE:-}" ]; then
+          LIVE_BASE=$(GH_TOKEN="$TOKEN" gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json baseRefName --jq '.baseRefName')
+          if [ "$LIVE_BASE" != "$PR_BASE" ]; then
+            echo "::warning::PR #${PR} now targets ${LIVE_BASE}, not ${PR_BASE}; not pushing"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
         fi
         REMOTE_URL="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
         if ! "${G[@]}" -c credential.helper= push --quiet "$REMOTE_URL" "${HEAD_SHA}:refs/heads/${BRANCH}"; then

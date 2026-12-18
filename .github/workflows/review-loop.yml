@@ -807,6 +807,8 @@ jobs:
           compare_ref: ${{ env.BASE_REF }}
           scan: ${{ env.SCAN }}
           scan_subdir: ${{ env.SCAN_SUBDIR }}
+          pr: ${{ env.PR }}
+          pr_base: ${{ env.KIND == 'conflict' && env.BASE_REF || '' }}
           token: ${{ secrets.STEVE_CI_BOT_PAT }}
 
       - name: Check the PR is still open and not stopped (before posting)
