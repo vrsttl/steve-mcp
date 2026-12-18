@@ -24,8 +24,8 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
       '@vrsttl/steve-api-client':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: ^0.1.1
+        version: 0.1.1
       esbuild:
         specifier: ^0.27.7
         version: 0.27.7
@@ -535,8 +535,8 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@vrsttl/steve-api-client@0.1.0':
-    resolution: {integrity: sha512-vFJ8Bgz0MIZQSh9qZAORntLZxE4xgvkQ7QjDDdxZzDoQC3sOWOu9eXCHo2EN2b5a0k7MivXPwPfXBP1/CLzBRA==, tarball: https://npm.pkg.github.com/download/@vrsttl/steve-api-client/0.1.0/aba1a9e8786a9958d5b82064e160579b55d2d525}
+  '@vrsttl/steve-api-client@0.1.1':
+    resolution: {integrity: sha512-lapTjBA8mkhJqlkPTyIYGvOger+NojxwRQ9I4pTQjxon6/msMhrGPydmkYhH18eRUbTKRaFJVFsZYo6xv3pTmw==}
     engines: {node: '>=22'}
 
   accepts@2.0.0:
@@ -1841,7 +1841,7 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@vrsttl/steve-api-client@0.1.0':
+  '@vrsttl/steve-api-client@0.1.1':
     dependencies:
       openapi-fetch: 0.17.0
 
