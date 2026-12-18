@@ -13,9 +13,9 @@ import { parse } from 'yaml'
 
 const root = join(import.meta.dirname, '..')
 const action = parse(readFileSync(join(root, '.github', 'actions', 'publish-candidate', 'action.yml'), 'utf8')) as {
-  runs: { steps: { run: string }[] }
+  runs: { steps: { name?: string; run: string }[] }
 }
-const script = action.runs.steps[0].run
+const script = action.runs.steps.find((s) => s.name === 'Validate and push the candidate')?.run ?? ''
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'init.defaultBranch=main', ...args], {

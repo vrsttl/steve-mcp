@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { ALLOWED_ORDER_WRITES, exclusionReason, main, scanSources, scanToolNames, stripComments } from '../scripts/ci/tool-policy.mjs'
+import { ALLOWED_ORDER_WRITES, exclusionReason, main, scanSources, scanToolNames } from '../scripts/ci/tool-policy.mjs'
 import { TOOLS } from '../src/tools/registry.js'
 import { badSource, cleanSource, evasiveSource } from './fixtures/tool-policy.fixture.js'
 
@@ -143,6 +143,8 @@ describe('scanSources against regular expressions that contain comment markers',
       "const k = obj. if(ready) / divisor /* api.POST('/auth/hidden') */; const m = o?.while(x) / 2 // api.PATCH(y)",
       'const n = 1.',
       "if (x) /[/*]/.test(s); api.POST('/auth/e')",
+      'debugger',
+      "/[/*]/.test('a'); api./* c */POST('/auth/f', {})",
     ].join('\n')
     expect(scanSources([{ path: 'src/tools/r.ts', text }]).map((v) => v.call)).toEqual([
       'POST /auth/a',
@@ -150,24 +152,22 @@ describe('scanSources against regular expressions that contain comment markers',
       'POST /auth/c',
       'POST /auth/d',
       'POST /auth/e',
+      'POST /auth/f',
     ])
   })
 })
 
-describe('stripComments at the end of the file', () => {
-  it('blanks an unterminated comment and keeps an unterminated template, without throwing', () => {
-    expect(stripComments('a // b')).toBe('a     ')
-    expect(stripComments('a /* b')).toBe('a     ')
-    expect(stripComments('a `b ${c} d')).toBe('a `b ${c} d')
+describe('scanSources against escaped paths', () => {
+  it('classifies a path literal by its runtime value, escapes decoded', () => {
+    const text = "await api.POST('/\\x61uth/role', {})\nawait api.GET(`/\\u0061uth`, {})"
+    expect(scanSources([{ path: 'src/tools/e.ts', text }]).map((v) => v.call)).toEqual(['POST /auth/role', 'GET /auth'])
   })
 })
 
-describe('scanSources against escaped paths', () => {
-  it('rejects a path literal with an escape sequence instead of classifying its raw text', () => {
-    const text = "await api.POST('/\\x61uth/role', {})\nawait api.GET(`/\\u0061uth`, {})"
-    const found = scanSources([{ path: 'src/tools/e.ts', text }])
-    expect(found.map((v) => v.call)).toEqual(['POST <dynamic>', 'GET <dynamic>'])
-    expect(found[0].reason).toMatch(/no escapes/)
+describe('scanSources against text that only looks like a call', () => {
+  it('ignores calls inside strings and comments', () => {
+    const text = "const doc = 'api.PATCH(\\'/order/{orderNumber}\\')'\n// api.DELETE('/auth/role')\nconst t = `api.POST('/auth')`"
+    expect(scanSources([{ path: 'src/tools/doc.ts', text }])).toEqual([])
   })
 })
 
