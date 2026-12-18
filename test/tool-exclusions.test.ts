@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { ALLOWED_ORDER_WRITES, exclusionReason, main, scanSources, scanToolNames } from '../scripts/ci/tool-policy.mjs'
+import { ALLOWED_ORDER_WRITES, exclusionReason, main, scanSources, scanToolNames, stripComments } from '../scripts/ci/tool-policy.mjs'
 import { TOOLS } from '../src/tools/registry.js'
 import { badSource, cleanSource, evasiveSource } from './fixtures/tool-policy.fixture.js'
 
@@ -130,6 +130,14 @@ describe('scanSources against comments inside the call', () => {
       '/* await api.DELETE(y) */',
     ].join('\n')
     expect(scanSources([{ path: 'src/tools/s.ts', text }])).toEqual([])
+  })
+})
+
+describe('stripComments at the end of the file', () => {
+  it('blanks an unterminated comment and keeps an unterminated template, without throwing', () => {
+    expect(stripComments('a // b')).toBe('a     ')
+    expect(stripComments('a /* b')).toBe('a     ')
+    expect(stripComments('a `b ${c} d')).toBe('a `b ${c} d')
   })
 })
 

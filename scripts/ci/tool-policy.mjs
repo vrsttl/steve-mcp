@@ -14,7 +14,7 @@ export const ALLOWED_ORDER_WRITES = ['POST /order/{orderNumber}', 'POST /order/{
 const AUTH = 'role and permission management (/auth) is never built as a tool'
 const ORDER_IN_PLACE =
   'changes an existing order in place; orders are immutable, a change is cancel, verify, then create a new order with the next suffix and orderNotes'
-const DYNAMIC = 'the path must be a string literal so the exclusion scan can check it'
+const DYNAMIC = 'the path must be a plain string literal (no escapes, no interpolation) so the exclusion scan can check it'
 const READS = new Set(['GET', 'HEAD'])
 
 export function exclusionReason(operation) {
@@ -45,7 +45,98 @@ function isArrayLiteral(text, index) {
   return before === '' || LITERAL_AFTER_TOKEN.test(before) || LITERAL_AFTER_KEYWORD.test(before)
 }
 
-function methodUses(text) {
+// Comments blanked to spaces (newlines kept, so indexes still line up), so `api./* x */POST(` or
+// `api[// x\n'POST'](` cannot hide a call. Strings, template literals (with nested `${}`) and
+// regular expression literals are kept as written, comment markers inside them included.
+const REGEX_AFTER = /(?:^|[=(,[:;{}?!&|+\-*%<>~^]|=>|(?:^|[^\w$])(?:return|typeof|case|yield|await|void|in|of|throw|else|do|delete|new|instanceof))$/
+
+export function stripComments(text) {
+  let out = ''
+  let i = 0
+  const braces = [] // one entry per open `${`: the code brace depth to return to the template at
+  let depth = 0
+  const blank = (s) => s.replace(/[^\n]/g, ' ')
+  const skipQuoted = (quote) => {
+    let j = i + 1
+    while (j < text.length && text[j] !== quote && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1
+    return Math.min(j + 1, text.length)
+  }
+  const skipTemplate = (from) => {
+    // from: index just after the opening backtick or the closing `}` of a `${}`
+    let j = from
+    while (j < text.length) {
+      if (text[j] === '\\') j += 2
+      else if (text[j] === '`') return { end: j + 1, open: false }
+      else if (text[j] === '$' && text[j + 1] === '{') return { end: j + 2, open: true }
+      else j += 1
+    }
+    return { end: text.length, open: false }
+  }
+  const template = (from) => {
+    const t = skipTemplate(from)
+    out += text.slice(i, t.end)
+    i = t.end
+    if (t.open) {
+      braces.push(depth)
+      depth += 1
+    }
+  }
+  while (i < text.length) {
+    const c = text[i]
+    const next = text[i + 1]
+    if (c === '/' && next === '/') {
+      const end = text.indexOf('\n', i)
+      const stop = end === -1 ? text.length : end
+      out += blank(text.slice(i, stop))
+      i = stop
+    } else if (c === '/' && next === '*') {
+      const end = text.indexOf('*/', i + 2)
+      const stop = end === -1 ? text.length : end + 2
+      out += blank(text.slice(i, stop))
+      i = stop
+    } else if (c === "'" || c === '"') {
+      const end = skipQuoted(c)
+      out += text.slice(i, end)
+      i = end
+    } else if (c === '`') {
+      template(i + 1)
+    } else if (c === '/' && REGEX_AFTER.test(out.trimEnd())) {
+      let j = i + 1
+      let inClass = false
+      while (j < text.length && text[j] !== '\n') {
+        if (text[j] === '\\') j += 2
+        else if (text[j] === '[') { inClass = true; j += 1 }
+        else if (text[j] === ']') { inClass = false; j += 1 }
+        else if (text[j] === '/' && !inClass) { j += 1; break }
+        else j += 1
+      }
+      out += text.slice(i, j)
+      i = j
+    } else if (c === '{') {
+      depth += 1
+      out += c
+      i += 1
+    } else if (c === '}') {
+      depth -= 1
+      if (braces.length > 0 && braces[braces.length - 1] === depth) {
+        braces.pop()
+        out += c
+        i += 1
+        template(i)
+      } else {
+        out += c
+        i += 1
+      }
+    } else {
+      out += c
+      i += 1
+    }
+  }
+  return out
+}
+
+function methodUses(source) {
+  const text = stripComments(source)
   const uses = []
   for (const m of text.matchAll(DOT)) uses.push({ index: m.index, method: m[1], arg: m[2] })
   for (const m of text.matchAll(BRACKET)) {
@@ -57,6 +148,8 @@ function methodUses(text) {
 const INDIRECT = 'a Steve method must be called directly with a literal path so the exclusion scan can check it'
 
 function literalPath(arg) {
+  // No escapes: `'/\\x61uth'` is `/auth` at runtime, so its raw text must not be classified.
+  if (arg.includes('\\')) return null
   const match = /^(['"])([^'"]*)\1$/.exec(arg.trim()) ?? /^`([^`$]*)`$/.exec(arg.trim())
   if (!match) return null
   return match.length === 3 ? match[2] : match[1]
