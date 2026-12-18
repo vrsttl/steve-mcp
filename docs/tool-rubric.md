@@ -32,7 +32,7 @@ The gate script `scripts/ci/rubric-gate.mjs` turns any YES on an excluded endpoi
 - Read tools: `READ_ONLY` annotations, paging through the client helpers, an operator-facing description.
 - Write tools (`src/tools/write.ts`): preview first, confirm with the exact payload hash (10-minute, single-use `confirmation_id`), an explicit `env` with no default, the production warning in every prod preview, an entry in the local audit log, `destructiveHint` where it deletes or cancels.
 - Tests at 100% coverage (RED then GREEN commits), and a sandbox round trip (preview and, for writes the sandbox allows, confirm) before the PR.
-- Steve calls only as `ctx.steve.api.METHOD('/literal/path', ...)`: `scripts/ci/tool-policy.mjs` rejects a computed or escaped-away method, a destructured method, the client (`.api`) used as a value, and a non-literal path.
+- Steve calls only as `ctx.steve.api.METHOD('/literal/path', ...)`: `scripts/ci/tool-policy.mjs` rejects a computed method key, a destructured method, the client (`.api`) used as a value, and a non-literal path.
 - A PR whose body carries these answers. A NO is recorded in one issue per client release, closed as not planned.
 
 ## Judgment file format
