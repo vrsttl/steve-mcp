@@ -227,6 +227,16 @@ describe('bundle-candidate.sh', () => {
     expect(spawnSync('test', ['-e', join(r.dir, 'complete')]).status).toBe(1)
   })
 
+  it('refuses a value in a commit header (author name)', () => {
+    const t = setup()
+    writeFileSync(join(t.author, 'b.txt'), 'b\n')
+    git(t.author, 'add', '.')
+    git(t.author, 'commit', '--quiet', '-m', 'clean', '--author', 's3cr3t-value <x@example.com>')
+    const r = bundleIt(t, 's3cr3t-value')
+    expect(r.status, r.out).toBe(1)
+    expect(r.out).toContain('contains a sandbox credential')
+  })
+
   it('refuses a value that only a merge resolution adds', () => {
     const t = setup()
     git(t.author, 'switch', '--quiet', '-c', 'side')

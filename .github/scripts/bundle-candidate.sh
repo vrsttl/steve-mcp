@@ -3,7 +3,8 @@
 # (.github/actions/publish-candidate). Only committed work travels; the publisher validates it.
 # The bundle is an artifact anyone with read access can download, so commits that contain a
 # value listed in REDACT_VALUES (newline-separated, 6+ characters, as in clean-text.sh), in a
-# file version, a merge resolution or a commit message, are refused and nothing is bundled.
+# file version, a merge resolution, a commit message or a commit header, are refused and nothing
+# is bundled.
 # On success it writes <out-dir>/complete; the publisher refuses a handoff without it (a refused
 # or failed bundle never looks like "no new commits").
 # Usage: bundle-candidate.sh <base-sha> <out-dir>
@@ -28,9 +29,10 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 printf '%s\n' "${REDACT_VALUES:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | awk 'length($0) >= 6' > "$TMP/patterns"
 if [ -s "$TMP/patterns" ]; then
-  # Every commit's message and full patch, merges against each parent (-m), as raw text (no
-  # textconv drivers, binary files included). A failing log stops the script (set -e).
-  git log -p -m --text --no-textconv --format='%B' "${BASE}..HEAD" > "$TMP/log"
+  # Every raw commit object (headers and message) and full patch, merges against each parent
+  # (-m), as raw text (no textconv drivers, binary files included). A failing log stops the
+  # script (set -e).
+  git log -p -m --text --no-textconv --pretty=raw "${BASE}..HEAD" > "$TMP/log"
   STATUS=0
   grep -F -f "$TMP/patterns" "$TMP/log" >/dev/null || STATUS=$?
   if [ "$STATUS" -eq 0 ]; then
