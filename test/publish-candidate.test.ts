@@ -145,6 +145,24 @@ describe('publish-candidate', () => {
     expect(same.outputs).toContain('pushed=true')
   })
 
+  it('retries a failed base read and, when it keeps failing, pushes nothing and reports a race', () => {
+    const t = setup()
+    commit(t, 'b.txt', 'b\n')
+    const out = bundle(t, t.base)
+    const bin = join(t.dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash\necho x >> "${join(t.dir, 'gh.log')}"\nexit 1\n`)
+    writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n')
+    chmodSync(join(bin, 'gh'), 0o755)
+    chmodSync(join(bin, 'sleep'), 0o755)
+    const r = publish(t, out, t.base, { PATH: `${bin}:${process.env.PATH}`, PR: '7', PR_BASE: 'main' })
+    expect(r.status, r.out).toBe(0)
+    expect(r.outputs).toContain('stale=true')
+    expect(r.outputs).toContain('pushed=false')
+    expect(r.out).toContain('Could not read the base of PR #7')
+    expect(readFileSync(join(t.dir, 'gh.log'), 'utf8').trim().split('\n')).toHaveLength(3)
+  })
+
   it('refuses a base.sha that differs from the authoring job output', () => {
     const t = setup()
     commit(t, 'b.txt', 'b\n')
