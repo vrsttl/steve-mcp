@@ -316,7 +316,7 @@ jobs:
         run: |
           set -euo pipefail
           git reset --hard -q
-          git clean -fdq
+          git clean -fdxq -e node_modules/
           git show "${GITHUB_SHA}:.github/scripts/run-checks.sh" > "${RUNNER_TEMP}/run-checks.sh"
           bash "${RUNNER_TEMP}/run-checks.sh" "${RUNNER_TEMP}/checks/after-claude.log" \
             'pnpm install --frozen-lockfile' 'pnpm typecheck' 'pnpm test:coverage' 'pnpm build'
@@ -704,7 +704,7 @@ jobs:
         if: steps.branch.outputs.skip == 'false'
         run: |
           git reset --hard -q
-          git clean -fdq
+          git clean -fdxq -e node_modules/
 
       - name: Verify (typecheck, coverage, build)
         id: verify
