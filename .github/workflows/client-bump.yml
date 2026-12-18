@@ -10,7 +10,7 @@ name: Client bump
 #   judge (Claude)   score every added or changed endpoint against docs/tool-rubric.md;
 #                    scripts/ci/rubric-gate.mjs (trusted) forces the hard exclusions to NO
 #   decline          one issue with the reasoning for every NO, closed as not planned
-#   build (Claude)   one tool/<slug> branch per YES, built on the bump branch, with a sandbox
+#   build (Claude)   one tool/<version>/<slug> branch per YES, built on the bump branch, with a sandbox
 #                    round trip; build-publish (trusted) pushes it and opens the PR with the
 #                    rubric answers in the body
 #
@@ -548,6 +548,7 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       SLUG: ${{ matrix.entry.slug }}
+      BRANCH: ${{ matrix.entry.branch }}
       TOOL: ${{ matrix.entry.tool }}
       OPERATION: ${{ matrix.entry.operation }}
       BASE_HEAD: ${{ needs.bump-publish.outputs.head }}
@@ -558,7 +559,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          BRANCH="tool/${SLUG}"
+          # tool/<version>/<slug>: a branch from an earlier release never counts as this build.
           if gh api "repos/${GH_REPO}/branches/${BRANCH}" --silent 2>/dev/null; then
             echo "::notice::${BRANCH} exists already; not building again"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -724,6 +725,7 @@ jobs:
       contents: read
     env:
       SLUG: ${{ matrix.entry.slug }}
+      BRANCH: ${{ matrix.entry.branch }}
       TOOL: ${{ matrix.entry.tool }}
       OPERATION: ${{ matrix.entry.operation }}
       BASE_BRANCH: ${{ needs.bump-publish.outputs.branch }}
@@ -736,7 +738,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Absent when the build skipped (tool/<slug> existed already) or failed before bundling.
+      # Absent when the build skipped (its branch existed already) or failed before bundling.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: candidate
         continue-on-error: true
@@ -749,14 +751,14 @@ jobs:
           name: judgment
           path: ${{ runner.temp }}/judgment
 
-      # No candidate because an earlier run pushed tool/<slug> already: make sure its PR exists.
+      # No candidate because an earlier run of this release pushed the branch already: make sure its PR exists.
       - name: Find an already pushed branch
         id: existing
         if: steps.candidate.outcome != 'success'
         run: |
           set -euo pipefail
-          if [ -n "$(git ls-remote origin "refs/heads/tool/${SLUG}" | cut -f1)" ]; then
-            echo "::notice::tool/${SLUG} was pushed by an earlier run; making sure its PR is open"
+          if [ -n "$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" ]; then
+            echo "::notice::${BRANCH} was pushed by an earlier run; making sure its PR is open"
             echo "found=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -767,7 +769,7 @@ jobs:
         with:
           bundle_dir: ${{ runner.temp }}/candidate
           expected_base: ${{ env.BASE_HEAD }}
-          branch: tool/${{ matrix.entry.slug }}
+          branch: ${{ env.BRANCH }}
           scan: node scripts/ci/tool-policy.mjs
           scan_subdir: src
           token: ${{ secrets.STEVE_CI_BOT_PAT }}
@@ -825,5 +827,5 @@ jobs:
             EXTRA=(--label needs-human-review)
           fi
           bash .github/scripts/bot-open-pr.sh \
-            --branch "tool/${SLUG}" --title "feat(tools): ${TOOL} for ${OPERATION}" --body-file "$BODY" \
+            --branch "${BRANCH}" --title "feat(tools): ${TOOL} for ${OPERATION}" --body-file "$BODY" \
             --label tool-build --label steve-bot "${EXTRA[@]}"

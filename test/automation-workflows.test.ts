@@ -23,6 +23,7 @@ interface Job {
   steps?: Step[]
   if?: string
   strategy?: { 'max-parallel'?: number }
+  env?: Record<string, string>
 }
 interface Workflow {
   on: Record<string, unknown>

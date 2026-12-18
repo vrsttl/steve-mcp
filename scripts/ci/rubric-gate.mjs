@@ -9,6 +9,7 @@
 // every rubric answer present and well-formed), turns any YES on a hard exclusion into a NO,
 // and writes build.json (+ build-<slug>.md PR bodies) and decline.md (one issue body for all NOs).
 // Prints build_count= and decline_count= for $GITHUB_OUTPUT. Exit 1 on an invalid judgment.
+import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -17,11 +18,14 @@ import { exclusionReason } from './tool-policy.mjs'
 
 const FREQUENCIES = ['daily', 'weekly', 'monthly', 'rare']
 
+// Readable, plus a short hash of the exact operation: `GET /delivery/{x}` and `GET /delivery-x`
+// read the same once punctuation is dropped, and must never share a body, artifact or branch.
 export function slugFor(operation) {
-  return operation
+  const readable = operation
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
+  return `${readable}-${createHash('sha256').update(operation).digest('hex').slice(0, 8)}`
 }
 
 const isText = (v) => typeof v === 'string' && v.trim().length > 0
@@ -172,7 +176,7 @@ export function main(argv, io) {
   }
   io.writeFile(
     `${args.out}/build.json`,
-    `${JSON.stringify(result.build.map((e) => ({ slug: e.slug, operation: e.operation, tool: e.answers.tool })))}\n`,
+    `${JSON.stringify(result.build.map((e) => ({ slug: e.slug, branch: `tool/${args.version}/${e.slug}`, operation: e.operation, tool: e.answers.tool })))}\n`,
   )
   for (const e of result.build) io.writeFile(`${args.out}/build-${e.slug}.md`, renderBuildBody(e, args.version))
   io.writeFile(`${args.out}/decline.md`, renderDeclineIssue(result.decline, args.version))
