@@ -68,6 +68,12 @@ describe('runCalls', () => {
     expect(results).toEqual([{ tool: 'w', step: 'preview', ok: false, code: 'UNKNOWN' }])
     expect(callTool).toHaveBeenCalledTimes(1)
   })
+
+  it('never echoes an error code that is not a plain code (it could carry data)', async () => {
+    const callTool = vi.fn().mockResolvedValueOnce({ isError: true, body: { error: { code: 'secret-value 123 @someone' } } })
+    const results = await runCalls([{ tool: 'r', args: {} }], callTool)
+    expect(results).toEqual([{ tool: 'r', step: 'call', ok: false, code: 'UNRECOGNIZED' }])
+  })
 })
 
 describe('renderResults', () => {
