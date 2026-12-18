@@ -97,6 +97,13 @@ describe('scanSources against evasive call forms', () => {
   })
 })
 
+describe('scanSources against plain data', () => {
+  it('does not read an array of method names as a Steve call', () => {
+    const text = "const methods = ['GET', 'POST']\nconst read = [`GET`]\nexport const list = ( ['DELETE'] )"
+    expect(scanSources([{ path: 'src/tools/data.ts', text }])).toEqual([])
+  })
+})
+
 describe('scanToolNames', () => {
   it('flags role and permission tools by name or title', () => {
     expect(
