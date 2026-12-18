@@ -196,6 +196,28 @@ describe('scanSources against computed and destructured methods', () => {
   })
 })
 
+describe('scanSources against the client used as a value', () => {
+  it('flags any use of the client other than a literal method member', () => {
+    const text = [
+      "const m = 'POST'",
+      'const send = steve.api[m].bind(steve.api)',
+      "await send('/auth/role', { body: {} })",
+      'const client = ctx.steve.api',
+      "const viaString = steve['api']",
+      'const { api } = steve',
+      "await ctx.steve.api.GET('/delivery', {})",
+      "await steve['api']['GET']('/product', {})",
+    ].join('\n')
+    expect(scanSources([{ path: 'src/tools/v.ts', text }]).map((v) => v.call)).toEqual([
+      '<client> <indirect>',
+      '<client> <indirect>',
+      '<client> <indirect>',
+      '<client> <indirect>',
+      '<client> <indirect>',
+    ])
+  })
+})
+
 describe('scanSources against text that only looks like a call', () => {
   it('ignores calls inside strings and comments', () => {
     const text = "const doc = 'api.PATCH(\\'/order/{orderNumber}\\')'\n// api.DELETE('/auth/role')\nconst t = `api.POST('/auth')`"
