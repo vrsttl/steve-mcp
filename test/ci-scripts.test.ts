@@ -25,6 +25,7 @@ import {
   type GhRule,
   eligibleClosed,
   eligibleOpen,
+  eligibleRetargeted,
   eligibleStopped,
 } from './fixtures/ci-scripts.fixture.js'
 
@@ -311,6 +312,14 @@ describe('loop-eligible.sh', () => {
   it('stops for needs-human-review and for a closed PR', () => {
     expect(outputs(run('loop-eligible.sh', ['7'], eligibleStopped).out).ok).toBe('false')
     expect(outputs(run('loop-eligible.sh', ['7'], eligibleClosed).out).ok).toBe('false')
+  })
+
+  it('stops a sync for a PR retargeted to another base, and ignores the base otherwise', () => {
+    const moved = run('loop-eligible.sh', ['7'], eligibleRetargeted, { EXPECTED_BASE_REF: 'main' })
+    expect(outputs(moved.out).ok).toBe('false')
+    expect(moved.out).toContain('now targets release, not main')
+    expect(outputs(run('loop-eligible.sh', ['7'], eligibleOpen, { EXPECTED_BASE_REF: 'main' }).out).ok).toBe('true')
+    expect(outputs(run('loop-eligible.sh', ['7'], eligibleRetargeted).out).ok).toBe('true')
   })
 
   it('rejects a bad PR number', () => {

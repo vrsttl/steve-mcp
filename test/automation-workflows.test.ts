@@ -321,6 +321,19 @@ describe('review-loop.yml', () => {
   it('reports a failure only for the head the run worked on or pushed', () => {
     const handler = w.jobs.publish.steps?.find((x) => x.name === 'Handle failure')
     expect(handler?.run).toContain('if [ "$NOW" != "$EXPECTED" ]; then')
+    // A failed preparation leaves BEFORE empty; the attempt head still identifies the run.
+    expect(handler?.run).toContain('EXPECTED="${BEFORE:-$ATTEMPT}"')
+    for (const name of ['review-fix', 'ci-fix', 'conflict-fix']) {
+      const rec = w.jobs[name].steps?.find((x) => x.name === 'Record the starting commit')
+      expect(rec?.run?.split('\n')[2], name).toMatch(/^echo "attempt=/)
+    }
+  })
+
+  it('never pushes a sync onto a PR retargeted while it was written', () => {
+    const check = w.jobs.publish.steps?.find((x) => x.name === 'Check the PR is still open and not stopped (before pushing)')
+    expect((check as { env?: Record<string, string> } | undefined)?.env?.EXPECTED_BASE_REF).toBe(
+      "${{ env.KIND == 'conflict' && env.BASE_REF || '' }}",
+    )
   })
 
   it('treats a PR head that moved before Claude started as a race, not a failure', () => {

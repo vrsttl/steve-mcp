@@ -140,6 +140,7 @@ jobs:
       head_ref: ${{ env.LOOP_HEAD_REF }}
       base_ref: ''
       before: ${{ steps.before.outputs.sha }}
+      attempt: ${{ steps.before.outputs.attempt }}
       claude: ${{ steps.claude.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,6 +176,8 @@ jobs:
           PR_NUMBER: ${{ env.LOOP_PR }}
         run: |
           set -euo pipefail
+          # The head this attempt is about, recorded before anything can fail.
+          echo "attempt=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           REMOTE=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')
           LOCAL=$(git rev-parse HEAD)
           if ! [[ "$REMOTE" =~ ^[0-9a-f]{40}$ ]]; then
@@ -340,6 +343,7 @@ jobs:
       head_ref: ${{ needs.ci-guard.outputs.head_ref }}
       base_ref: ''
       before: ${{ steps.before.outputs.sha }}
+      attempt: ${{ steps.before.outputs.attempt }}
       claude: ${{ steps.claude.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -382,6 +386,8 @@ jobs:
           EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          # The head this attempt is about, recorded before anything can fail.
+          echo "attempt=${EXPECTED_SHA}" >> "$GITHUB_OUTPUT"
           LOCAL=$(git rev-parse HEAD)
           if [ "$LOCAL" != "$EXPECTED_SHA" ]; then
             echo "::error::Checked out ${LOCAL}, the failed run was for ${EXPECTED_SHA}; stopping"
@@ -602,6 +608,7 @@ jobs:
       head_ref: ${{ needs.dispatch-guard.outputs.head_ref }}
       base_ref: ${{ needs.dispatch-guard.outputs.base_ref }}
       before: ${{ steps.before.outputs.sha }}
+      attempt: ${{ steps.before.outputs.attempt }}
       claude: ${{ steps.claude.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -636,6 +643,8 @@ jobs:
           PR_NUMBER: ${{ inputs.pr }}
         run: |
           set -euo pipefail
+          # The head this attempt is about, recorded before anything can fail.
+          echo "attempt=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # Head and base from one response, so they describe the same moment.
           read -r REMOTE LIVE_BASE < <(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '"\(.head.sha) \(.base.ref)"')
           LOCAL=$(git rev-parse HEAD)
@@ -728,6 +737,7 @@ jobs:
       HEAD_REF: ${{ needs.review-fix.outputs.head_ref || needs.ci-fix.outputs.head_ref || needs.conflict-fix.outputs.head_ref }}
       BASE_REF: ${{ needs.conflict-fix.outputs.base_ref || 'main' }}
       BEFORE: ${{ needs.review-fix.outputs.before || needs.ci-fix.outputs.before || needs.conflict-fix.outputs.before }}
+      ATTEMPT: ${{ needs.review-fix.outputs.attempt || needs.ci-fix.outputs.attempt || needs.conflict-fix.outputs.attempt }}
       CLAUDE: ${{ needs.review-fix.outputs.claude || needs.ci-fix.outputs.claude || needs.conflict-fix.outputs.claude }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -782,6 +792,8 @@ jobs:
         if: steps.asked.outputs.asked == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          # A sync merged this base: never push it onto a PR retargeted meanwhile.
+          EXPECTED_BASE_REF: ${{ env.KIND == 'conflict' && env.BASE_REF || '' }}
         run: bash .github/scripts/loop-eligible.sh "$PR"
 
       - name: Validate and push
@@ -835,7 +847,8 @@ jobs:
           OK=$(GITHUB_OUTPUT='' bash .github/scripts/loop-eligible.sh "$PR" | sed -n 's/^output: ok=//p')
           if [ "$OK" != "true" ]; then exit 0; fi
           # Only for the head this run worked on (or pushed): a newer head gets its own attempts.
-          EXPECTED="$BEFORE"
+          # BEFORE is empty when preparation failed; the attempt's own head still identifies it.
+          EXPECTED="${BEFORE:-$ATTEMPT}"
           if [ "$PUSHED" = "true" ]; then EXPECTED="$PUSHED_HEAD"; fi
           NOW=$(gh pr view "$PR" --json headRefOid --jq '.headRefOid')
           if [ "$NOW" != "$EXPECTED" ]; then
