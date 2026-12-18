@@ -86,11 +86,12 @@ function methodUses(ts, file) {
     // `const { POST } = api` or `{ PATCH: write }`: the method leaves the call site.
     if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
       const key = node.propertyName ?? node.name
-      if (ts.isIdentifier(key) && key.text === 'api') uses.push({ method: '<client>', indirect: true })
-      // `{ ['PUT']: p }` names a method; `{ [k]: q }` can name any of them.
+      // `{ ['PUT']: p }` names a method; `{ [k]: q }` can name any of them. Identifier, quoted and
+      // computed literal keys are compared by their text, so `{ 'api': c }` is the client too.
       const literal = ts.isComputedPropertyName(key) ? key.expression : key
       const isName = ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal) || (ts.isIdentifier(literal) && literal === key)
       if (!isName) uses.push({ method: '<computed>', indirect: true })
+      else if (literal.text === 'api') uses.push({ method: '<client>', indirect: true })
       else if (METHODS.has(literal.text)) uses.push({ method: literal.text, indirect: true })
     }
     const method = memberMethod(ts, node)
