@@ -123,8 +123,13 @@ describe('the claude-fix action', () => {
     expect(claudeStep.env?.APPEND_SYSTEM_PROMPT).toBe('${{ inputs.system_prompt }}')
     const usage = action.runs.steps.find((s) => s.name === 'Log the Claude usage') as Step
     expect(usage.if).toBe("always() && steps.claude.outcome != 'skipped'")
-    expect(usage.run).toContain('claude-usage.sh" "$EXECUTION_FILE"')
+    expect(usage.run).toBe('bash -c "$(base64 -d <<<"$USAGE_SCRIPT")" claude-usage.sh "$EXECUTION_FILE"')
     expect(usage.env?.EXECUTION_FILE).toBe('${{ steps.claude.outputs.execution_file }}')
+    // The logger's text is kept in a step output before Claude starts, so Claude cannot change what runs.
+    expect(usage.env?.USAGE_SCRIPT).toBe('${{ steps.usage_script.outputs.b64 }}')
+    const keep = action.runs.steps.find((s) => s.name === 'Keep the usage logger') as Step
+    expect(keep.run).toContain('base64 -w0 "${GITHUB_ACTION_PATH}/../../scripts/claude-usage.sh"')
+    expect(action.runs.steps.indexOf(keep)).toBeLessThan(action.runs.steps.indexOf(claudeStep))
     expect(action.runs.steps.indexOf(usage)).toBeGreaterThan(action.runs.steps.indexOf(claudeStep))
   })
 
