@@ -173,12 +173,20 @@ describe('scanSources against computed and destructured methods', () => {
       'const { POST } = steve.api',
       "const { PATCH: write } = steve.api",
       "await POST('/auth/role', { body: {} })",
+      "const { 'DELETE': d } = steve.api",
+      "const { ['PUT']: p } = steve.api",
+      'const { [k]: q } = steve.api',
+      'const { [a + b]: r } = steve.api',
     ].join('\n')
     expect(scanSources([{ path: 'src/tools/k.ts', text }]).map((v) => v.call)).toEqual([
       '<computed> <indirect>',
       'POST /auth/role',
       'POST <indirect>',
       'PATCH <indirect>',
+      'DELETE <indirect>',
+      'PUT <indirect>',
+      '<computed> <indirect>',
+      '<computed> <indirect>',
     ])
   })
 

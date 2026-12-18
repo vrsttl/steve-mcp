@@ -34,8 +34,9 @@ export function exclusionReason(operation) {
 // expressions can neither hide a call nor fake one, and a path literal is classified by its
 // runtime value (escapes decoded). A Steve method (GET, HEAD, POST, PUT, PATCH, DELETE) taken as
 // a member (`api.POST`, `api?.['POST']`) must be called right there with a literal path:
-// anything else (`const write = api.PATCH`, `(api.POST)(...)`) is reported as indirect, and a
-// non-literal path as dynamic. TypeScript is loaded lazily, so the rubric gate can import
+// anything else (`const write = api.PATCH`, `(api.POST)(...)`, `const { POST } = api`, a call
+// through a computed key such as `api[m](...)`) is reported as indirect, and a non-literal path
+// as dynamic. TypeScript is loaded lazily, so the rubric gate can import
 // exclusionReason from a lone copy of this file.
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const INDIRECT = 'a Steve method must be called directly with a literal path so the exclusion scan can check it'
@@ -56,6 +57,26 @@ function methodUses(ts, file) {
   const source = ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   const uses = []
   const visit = (node) => {
+    // `api[m](...)`: a computed key can name any method, so a call through it is never checked.
+    if (
+      ts.isElementAccessExpression(node) &&
+      !ts.isStringLiteral(node.argumentExpression) &&
+      !ts.isNoSubstitutionTemplateLiteral(node.argumentExpression) &&
+      !ts.isNumericLiteral(node.argumentExpression) &&
+      ts.isCallExpression(node.parent) &&
+      node.parent.expression === node
+    ) {
+      uses.push({ method: '<computed>', indirect: true })
+    }
+    // `const { POST } = api` or `{ PATCH: write }`: the method leaves the call site.
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const key = node.propertyName ?? node.name
+      // `{ ['PUT']: p }` names a method; `{ [k]: q }` can name any of them.
+      const literal = ts.isComputedPropertyName(key) ? key.expression : key
+      const isName = ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal) || (ts.isIdentifier(literal) && literal === key)
+      if (!isName) uses.push({ method: '<computed>', indirect: true })
+      else if (METHODS.has(literal.text)) uses.push({ method: literal.text, indirect: true })
+    }
     const method = memberMethod(ts, node)
     if (method) {
       const call = node.parent
