@@ -7,6 +7,7 @@ export const cleanSource = {
     await ctx.steve.api.POST('/order/{orderNumber}', { params: { path: { orderNumber } }, body })
     await ctx.steve.api.POST('/order/{orderNumber}/cancel', { params: { path: { orderNumber } } })
     await ctx.steve.api.PATCH("/product/{productNumber}", { body })
+    await ctx.steve.api.GET(\`/stock\`)
   `,
 }
 

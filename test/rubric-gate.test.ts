@@ -34,6 +34,8 @@ describe('gate', () => {
   it.each([
     [{ decision: 'maybe' }, /decision must be "yes" or "no"/],
     [{ answers: undefined }, /answers are missing/],
+    [{ answers: 'yes' }, /answers are missing/],
+    [{ answers: { ...judgment.endpoints[0].answers, operator_value: '' } }, /operator_value is missing/],
     [{ answers: { ...judgment.endpoints[0].answers, frequency: 'hourly' } }, /frequency must be one of daily, weekly, monthly, rare/],
     [{ answers: { ...judgment.endpoints[0].answers, capability: 'both' } }, /capability must be "new" or "extend"/],
     [{ answers: { ...judgment.endpoints[0].answers, risk: 'meh' } }, /risk must start with low, medium or high/],
@@ -125,6 +127,9 @@ describe('main', () => {
     const run = io({ 's.json': summary, 'j.json': 'not json' })
     expect(main(['--summary', 's.json', '--judgment', 'j.json', '--version', '0.3.0', '--out', 'out'], run.io)).toBe(1)
     expect(run.err[0]).toMatch(/^rubric-gate: cannot read j\.json:/)
+    const noSummary = io({ 'j.json': '{}' })
+    expect(main(['--summary', 's.json', '--judgment', 'j.json', '--version', '0.3.0', '--out', 'out'], noSummary.io)).toBe(1)
+    expect(noSummary.err[0]).toMatch(/^rubric-gate: cannot read s\.json: Error: ENOENT/)
     const bare = io({})
     expect(main(['--summary', 's.json'], bare.io)).toBe(1)
     expect(bare.err).toEqual(['usage: rubric-gate.mjs --summary <f> --judgment <f> --version <v> --out <dir>'])
