@@ -121,6 +121,30 @@ describe('publish-candidate', () => {
     expect((install as { if?: string } | undefined)?.if).toBe("inputs.scan != ''")
   })
 
+  it('re-reads the PR base right before pushing and pushes nothing after a retarget', () => {
+    const t = setup()
+    commit(t, 'b.txt', 'b\n')
+    const out = bundle(t, t.base)
+    const bin = join(t.dir, 'bin')
+    mkdirSync(bin)
+    const gh = (base: string) => {
+      writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash\necho "$*" >> "${join(t.dir, 'gh.log')}"\necho ${base}\n`)
+      chmodSync(join(bin, 'gh'), 0o755)
+    }
+    const env = { PATH: `${bin}:${process.env.PATH}`, PR: '7', PR_BASE: 'main' }
+    gh('release')
+    const moved = publish(t, out, t.base, env)
+    expect(moved.status, moved.out).toBe(0)
+    expect(moved.outputs).toContain('stale=true')
+    expect(moved.outputs).toContain('pushed=false')
+    expect(moved.out).toContain('now targets release, not main')
+    expect(readFileSync(join(t.dir, 'gh.log'), 'utf8')).toContain('pr view 7 --repo o/r --json baseRefName')
+    gh('main')
+    const same = publish(t, out, t.base, env)
+    expect(same.status, same.out).toBe(0)
+    expect(same.outputs).toContain('pushed=true')
+  })
+
   it('refuses a base.sha that differs from the authoring job output', () => {
     const t = setup()
     commit(t, 'b.txt', 'b\n')
