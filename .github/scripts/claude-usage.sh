@@ -14,7 +14,12 @@ if [ "$#" -lt 1 ]; then
   exit 2
 fi
 LABEL="${LABEL:-Claude}"
-OUT="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+
+# Appends to the job summary, or writes to fd 1 (never opens /dev/stdout: on Linux that fails
+# when stdout is a socket, as under Node's child_process).
+emit() {
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat >> "$GITHUB_STEP_SUMMARY"; else cat; fi
+}
 
 RESULT=""
 if [ -f "$FILE" ]; then
@@ -22,7 +27,7 @@ if [ -f "$FILE" ]; then
 fi
 
 if [ -z "$RESULT" ]; then
-  printf '### Claude usage: %s\n\nNo result message (Claude did not finish or wrote no log).\n' "$LABEL" >> "$OUT"
+  printf '### Claude usage: %s\n\nNo result message (Claude did not finish or wrote no log).\n' "$LABEL" | emit
   echo "output: turns="
   echo "output: cost_usd="
   exit 0
@@ -34,7 +39,7 @@ if [ "$COST" != "n/a" ]; then COST=$(LC_ALL=C printf '%.4f' "$COST"); fi
 KIND=$(jq -r '.subtype // "" | if test("^[a-z_]{1,40}$") then . else "unknown" end' <<<"$RESULT")
 
 printf '### Claude usage: %s\n\n| Turns | Cost (USD) | Result |\n| --- | --- | --- |\n| %s | %s | %s |\n' \
-  "$LABEL" "$TURNS" "$COST" "$KIND" >> "$OUT"
+  "$LABEL" "$TURNS" "$COST" "$KIND" | emit
 [ "$TURNS" = "n/a" ] && TURNS=""
 [ "$COST" = "n/a" ] && COST=""
 echo "output: turns=${TURNS}"
