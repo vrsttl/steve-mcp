@@ -202,6 +202,9 @@ describe('client-bump.yml', () => {
     expect(claude.if).toBe("steps.branch.outputs.exists == 'false' && steps.verify.outcome == 'failure'")
     expect(String(claude.with?.prompt)).toContain('/tmp/bump-failure.log')
     expect(step(w.jobs.bump, 'Check again after Claude').run).toContain('git show "${GITHUB_SHA}:.github/scripts/run-checks.sh"')
+    // Files Claude's run leaves behind (even git-excluded ones such as a stray .npmrc) never reach the checks.
+    expect(step(w.jobs.bump, 'Check again after Claude').run).toContain('git clean -fdxq -e node_modules/')
+    expect(step(w.jobs.build, 'Discard uncommitted changes').run).toContain('git clean -fdxq -e node_modules/')
     const order = ['Bump the dependency', 'Check the bump (no AI)', 'Fix the failing check (Claude)', 'Check again after Claude'].map((n) =>
       names.indexOf(n),
     )
