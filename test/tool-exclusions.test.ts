@@ -164,6 +164,30 @@ describe('scanSources against escaped paths', () => {
   })
 })
 
+describe('scanSources against computed and destructured methods', () => {
+  it('rejects a computed method key, decodes an escaped literal key, and flags a destructured method', () => {
+    const text = [
+      "const m = 'POST'",
+      "await steve.api[m]('/auth/role', { body: {} })",
+      "await steve.api['POS\\x54']('/auth/role', { body: {} })",
+      'const { POST } = steve.api',
+      "const { PATCH: write } = steve.api",
+      "await POST('/auth/role', { body: {} })",
+    ].join('\n')
+    expect(scanSources([{ path: 'src/tools/k.ts', text }]).map((v) => v.call)).toEqual([
+      '<computed> <indirect>',
+      'POST /auth/role',
+      'POST <indirect>',
+      'PATCH <indirect>',
+    ])
+  })
+
+  it('leaves ordinary indexing and destructuring alone', () => {
+    const text = 'const first = items[0]\nconst v = map[key]\nconst { data, error } = await api.GET(`/delivery`, {})'
+    expect(scanSources([{ path: 'src/tools/ok.ts', text }])).toEqual([])
+  })
+})
+
 describe('scanSources against text that only looks like a call', () => {
   it('ignores calls inside strings and comments', () => {
     const text = "const doc = 'api.PATCH(\\'/order/{orderNumber}\\')'\n// api.DELETE('/auth/role')\nconst t = `api.POST('/auth')`"
