@@ -29,7 +29,14 @@ export function exclusionReason(operation) {
   return null
 }
 
-const CALL = /\.(GET|HEAD|POST|PUT|PATCH|DELETE)\(\s*([^,)]*)/g
+// `api.POST(`, `api.POST (`, `api['POST'](` and `` api[`POST`]( ``; a method taken without a
+// call right after it (`const write = api.PATCH`) is reported as indirect.
+const METHODS = 'GET|HEAD|POST|PUT|PATCH|DELETE'
+const CALL = new RegExp(
+  `(?:\\.\\s*(${METHODS})\\b|\\[\\s*(['"\`])(${METHODS})\\2\\s*\\])(?:\\s*\\(\\s*([^,)]*))?`,
+  'g',
+)
+const INDIRECT = 'a Steve method must be called directly with a literal path so the exclusion scan can check it'
 
 function literalPath(arg) {
   const match = /^(['"])([^'"]*)\1$/.exec(arg.trim()) ?? /^`([^`$]*)`$/.exec(arg.trim())
@@ -41,8 +48,12 @@ export function scanSources(files) {
   const violations = []
   for (const file of files) {
     for (const hit of file.text.matchAll(CALL)) {
-      const method = hit[1]
-      const path = literalPath(hit[2])
+      const method = hit[1] ?? hit[3]
+      if (hit[4] === undefined) {
+        violations.push({ path: file.path, call: `${method} <indirect>`, reason: INDIRECT })
+        continue
+      }
+      const path = literalPath(hit[4])
       if (path === null) {
         violations.push({ path: file.path, call: `${method} <dynamic>`, reason: DYNAMIC })
         continue
