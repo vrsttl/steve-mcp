@@ -79,7 +79,7 @@ runs:
         # The allow list is exact: named pnpm scripts, read-only gh commands, local git.
         BASE='["Bash(git status*)","Bash(git diff*)","Bash(git log*)","Bash(git show*)","Bash(git add *)","Bash(git commit *)","Bash(git rm *)","Bash(git mv *)","Bash(git restore *)","Bash(git checkout -- *)","Bash(git merge *)","Bash(git fetch *)","Bash(git rev-parse *)","Bash(git branch*)","Bash(git ls-files*)","Bash(git blame *)","Bash(pnpm install*)","Bash(pnpm typecheck*)","Bash(pnpm test*)","Bash(pnpm build*)","Bash(pnpm gen*)","Bash(pnpm bundle*)","Bash(pnpm contract:sandbox*)","Bash(pnpm list*)","Bash(pnpm exec vitest *)","Bash(pnpm exec tsc *)","Bash(ls *)","Bash(pwd *)","Bash(mkdir *)","Bash(cat *)","Bash(grep *)","Bash(find *)","Bash(head *)","Bash(tail *)","Bash(wc *)","Bash(diff *)","Bash(jq *)","Bash(sort *)","Bash(uniq *)","Bash(sed *)","Bash(awk *)","Bash(cp *)","Bash(mv *)","Bash(echo *)","Read","Glob","Grep","Edit","MultiEdit","Write","Edit(//tmp/**)","Write(//tmp/**)"]'
         GH='["Bash(gh pr view *)","Bash(gh pr diff *)","Bash(gh pr checks *)","Bash(gh run view *)","Bash(gh issue view *)"]'
-        DENY='["Bash(run_in_background:true)","Bash(git push*)","Bash(git tag*)","Bash(git config*)","Bash(git remote*)","Bash(git -c*)","Bash(gh api*)","Bash(gh pr merge*)","Bash(gh pr review*)","Bash(gh pr comment*)","Bash(gh pr close*)","Bash(gh pr create*)","Bash(gh pr edit*)","Bash(gh issue comment*)","Bash(gh issue close*)","Bash(gh release*)","Bash(gh repo*)","Bash(gh secret*)","Bash(gh variable*)","Bash(gh workflow*)","Bash(gh auth*)","Bash(pnpm publish*)","Bash(pnpm dlx*)","Bash(pnpm exec curl*)","Bash(pnpm exec node*)","Bash(npm *)","Bash(npx *)","Bash(curl *)","Bash(wget *)","Bash(node *)","Bash(python3 *)","Bash(env *)","Bash(printenv *)","WebFetch","WebSearch","Edit(.github/**)","Write(.github/**)","MultiEdit(.github/**)","Edit(.git/**)","Write(.git/**)","Edit(_loop/**)","Write(_loop/**)","Edit(_trusted/**)","Write(_trusted/**)"]'
+        DENY='["Bash(run_in_background:true)","Bash(git push*)","Bash(git tag*)","Bash(git config*)","Bash(git remote*)","Bash(git -c*)","Bash(gh api*)","Bash(gh pr merge*)","Bash(gh pr review*)","Bash(gh pr comment*)","Bash(gh pr close*)","Bash(gh pr create*)","Bash(gh pr edit*)","Bash(gh issue comment*)","Bash(gh issue close*)","Bash(gh release*)","Bash(gh repo*)","Bash(gh secret*)","Bash(gh variable*)","Bash(gh workflow*)","Bash(gh auth*)","Bash(pnpm publish*)","Bash(pnpm dlx*)","Bash(pnpm exec curl*)","Bash(pnpm exec node*)","Bash(npm *)","Bash(npx *)","Bash(curl *)","Bash(wget *)","Bash(node *)","Bash(python3 *)","Bash(env *)","Bash(printenv *)","WebFetch","WebSearch","Edit(.github/**)","Write(.github/**)","MultiEdit(.github/**)","Edit(.git/**)","Write(.git/**)","Edit(_loop/**)","Write(_loop/**)","Edit(_trusted/**)","Write(_trusted/**)","Edit(.claude/**)","Write(.claude/**)","MultiEdit(.claude/**)","Edit(~/.claude/**)","Write(~/.claude/**)","MultiEdit(~/.claude/**)"]'
         if [ "$ALLOW_GH" = "true" ]; then
           ALLOW=$(jq -cn --argjson a "$BASE" --argjson b "$GH" '$a + $b')
         else
@@ -126,7 +126,9 @@ runs:
         claude_code_oauth_token: ${{ inputs.claude_code_oauth_token }}
         github_token: ${{ inputs.github_token }}
         allowed_bots: ${{ inputs.allowed_bots }}
-        claude_args: '--model ${{ inputs.model }} --max-turns ${{ inputs.max_turns }}'
+        # User settings only: the settings input above is written there, and a .claude/ file on
+        # the candidate branch cannot change permissions or turn the subprocess scrub off.
+        claude_args: '--model ${{ inputs.model }} --max-turns ${{ inputs.max_turns }} --setting-sources user'
         settings: ${{ steps.perms.outputs.settings }}
         prompt: |
           ## Ground rules (every run)

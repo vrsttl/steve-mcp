@@ -141,12 +141,13 @@ SYNC=$(count_cycles sync)
 TOTAL=$((REVIEW + CI + SYNC))
 echo "Budget used on PR #${PR}: review=${REVIEW}/4 ci=${CI}/3 sync=${SYNC}/2 total=${TOTAL}/${TOTAL_CAP}"
 
-if [ "$TOTAL" -ge "$TOTAL_CAP" ]; then
-  escalate "combined cycle budget exhausted (${TOTAL}/${TOTAL_CAP})" "\`review-cycle-*\`, \`ci-cycle-*\` and \`sync-cycle-*\`"
-  exit 0
-fi
-
 if [ -n "$INCREMENT" ]; then
+  # Only an attempt that wants a new cycle can exhaust the budget; a plain check (the sweep, a
+  # guard's identity read) must not stop a PR while its last reserved attempt is still running.
+  if [ "$TOTAL" -ge "$TOTAL_CAP" ]; then
+    escalate "combined cycle budget exhausted (${TOTAL}/${TOTAL_CAP})" "\`review-cycle-*\`, \`ci-cycle-*\` and \`sync-cycle-*\`"
+    exit 0
+  fi
   CAP=$(cap_for "$INCREMENT")
   USED=$(count_cycles "$INCREMENT")
   if [ "$USED" -ge "$CAP" ]; then

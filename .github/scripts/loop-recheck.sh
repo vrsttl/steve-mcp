@@ -4,13 +4,14 @@
 # Usage: loop-recheck.sh <pr> review|conflict|ci [cycle]
 #   review    unresolved CodeRabbit threads whose latest comment is still CodeRabbit's
 #   conflict  mergeStateStatus is DIRTY
-#   ci        the PR head is still EXPECTED_SHA (the commit whose CI run failed)
+#   ci        the PR head is still EXPECTED_SHA (the commit whose CI run failed) and, with RUN_ID,
+#             that run's latest attempt did not pass meanwhile (a rerun uses the same SHA)
 #
 # Guards and fix jobs share the loop-pr-<N> queue, so a guard for event B can run before the fix
 # for event A. Fix jobs call this right before Claude: with no work left, pass the cycle the guard
 # consumed and its <counter>-cycle-<cycle> label is removed again (refund).
 #
-# Env: GH_REPO (owner/repo, required), GH_TOKEN, EXPECTED_SHA (ci only), THREADS_OUT (review only:
+# Env: GH_REPO (owner/repo, required), GH_TOKEN, EXPECTED_SHA and RUN_ID (ci only), THREADS_OUT (review only:
 #      write the actionable threads as JSON lines to this file), DRY_RUN=1.
 # Output (to $GITHUB_OUTPUT when set, always echoed): work=true|false.
 set -euo pipefail
@@ -41,7 +42,7 @@ case "$KIND" in
                 isResolved
                 path
                 line
-                opener: comments(first: 1) { nodes { databaseId author { login } body } }
+                opener: comments(first: 1) { nodes { fullDatabaseId author { login } body } }
                 latest: comments(last: 1) { nodes { author { login } body } }
               }
             }
@@ -51,7 +52,7 @@ case "$KIND" in
                 | select(.isResolved | not)
                 | select((.opener.nodes[0].author.login // "") | startswith("coderabbitai"))
                 | select((.latest.nodes[0].author.login // "") | startswith("coderabbitai"))
-                | {comment_id: .opener.nodes[0].databaseId, path, line,
+                | {comment_id: (.opener.nodes[0].fullDatabaseId | tonumber), path, line,
                    comment: .opener.nodes[0].body, latest: .latest.nodes[0].body} | @json')
     N=$(grep -c . <<<"$THREADS" || true)
     echo "Unanswered unresolved CodeRabbit threads on PR #${PR}: ${N}"
@@ -78,6 +79,11 @@ case "$KIND" in
     SHA=$(gh pr view "$PR" --json headRefOid --jq '.headRefOid')
     echo "PR #${PR} head ${SHA}, failed CI run was for ${EXPECTED_SHA}"
     [ "$SHA" = "$EXPECTED_SHA" ] && WORK=true
+    if [ "$WORK" = "true" ] && [ -n "${RUN_ID:-}" ]; then
+      LATEST=$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}" --jq '.conclusion // ""')
+      echo "Latest attempt of run ${RUN_ID}: ${LATEST:-in progress}"
+      if [ "$LATEST" = "success" ]; then WORK=false; fi
+    fi
     COUNTER=ci
     ;;
 esac

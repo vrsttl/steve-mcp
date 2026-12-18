@@ -89,10 +89,16 @@ describe('loop-guard.sh', () => {
   })
 
   it('escalates when the combined budget is used up', () => {
-    const r = run('loop-guard.sh', ['7'], guardCombinedCap)
+    const r = run('loop-guard.sh', ['7', '--increment', 'review'], guardCombinedCap)
     expect(outputs(r.out)).toMatchObject({ reason: 'escalated' })
     expect(r.out).toContain('combined cycle budget exhausted (9/9)')
     expect(r.out).toContain('the `review-cycle-*`, `ci-cycle-*` and `sync-cycle-*` labels')
+  })
+
+  it('does not stop a PR at the cap on a plain check (its last reserved attempt may still run)', () => {
+    const r = run('loop-guard.sh', ['7'], guardCombinedCap)
+    expect(outputs(r.out)).toMatchObject({ skip: 'false' })
+    expect(r.out).not.toContain('labels[]=needs-human-review')
   })
 
   it('never merges, approves or touches auto-merge', () => {
@@ -277,6 +283,22 @@ describe('loop-post.sh when the threads cannot be read', () => {
     const r = run('loop-post.sh', ['7', 'review', mkdtempSync(join(tmpdir(), 'loop-out-')), 'false'], [{ match: '^api graphql', exit: 1 }])
     expect(r.status).toBe(1)
     expect(outputs(r.out).stalled).toBe('true')
+  })
+})
+
+describe('loop-recheck.sh ci with a run id', () => {
+  const head = [{ match: '^pr view 7 --json headRefOid --jq', stdout: `${'a'.repeat(40)}\n` }]
+  it('finds no work when a rerun of the failed run passed meanwhile, and refunds the cycle', () => {
+    const rules = [...head, { match: '^api repos/o/r/actions/runs/55 --jq', stdout: 'success\n' }]
+    const r = run('loop-recheck.sh', ['7', 'ci', '2'], rules, { EXPECTED_SHA: 'a'.repeat(40), RUN_ID: '55' })
+    expect(outputs(r.out).work).toBe('false')
+    expect(r.out).toContain('labels/ci-cycle-2')
+  })
+
+  it('keeps the work while the latest attempt still failed', () => {
+    const rules = [...head, { match: '^api repos/o/r/actions/runs/55 --jq', stdout: 'failure\n' }]
+    const r = run('loop-recheck.sh', ['7', 'ci', '2'], rules, { EXPECTED_SHA: 'a'.repeat(40), RUN_ID: '55' })
+    expect(outputs(r.out).work).toBe('true')
   })
 })
 

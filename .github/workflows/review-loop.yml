@@ -170,6 +170,8 @@ jobs:
         if: steps.recheck.outputs.work == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          REFUND_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
+          REFUND_LABEL: review-cycle-${{ env.LOOP_CYCLE }}
           PR_NUMBER: ${{ env.LOOP_PR }}
         run: |
           set -euo pipefail
@@ -182,6 +184,9 @@ jobs:
           if [ "$REMOTE" != "$LOCAL" ]; then
             echo "::notice::PR head moved to ${REMOTE} after checkout; the next event retries from there"
             echo "stale=true" >> "$GITHUB_OUTPUT"
+            # No attempt was made: give the cycle the guard charged back.
+            GH_TOKEN="$REFUND_TOKEN" gh api --silent -X DELETE "repos/${GH_REPO}/issues/${PR_NUMBER}/labels/${REFUND_LABEL}" \
+              || echo "::warning::Could not remove ${REFUND_LABEL} from PR #${PR_NUMBER}"
             exit 0
           fi
           echo "sha=${LOCAL}" >> "$GITHUB_OUTPUT"
@@ -367,6 +372,7 @@ jobs:
           PR_NUMBER: ${{ needs.ci-guard.outputs.pr }}
           CYCLE: ${{ needs.ci-guard.outputs.cycle }}
           EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
         run: bash _loop/.github/scripts/loop-recheck.sh "$PR_NUMBER" ci "$CYCLE"
 
       - name: Record the starting commit
@@ -625,6 +631,8 @@ jobs:
         if: steps.recheck.outputs.work == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          REFUND_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
+          REFUND_LABEL: sync-cycle-${{ needs.dispatch-guard.outputs.cycle }}
           PR_NUMBER: ${{ inputs.pr }}
         run: |
           set -euo pipefail
@@ -637,6 +645,17 @@ jobs:
           if [ "$REMOTE" != "$LOCAL" ]; then
             echo "::notice::PR head moved to ${REMOTE} after checkout; the next event retries from there"
             echo "stale=true" >> "$GITHUB_OUTPUT"
+            # No attempt was made: give the cycle the guard charged back.
+            GH_TOKEN="$REFUND_TOKEN" gh api --silent -X DELETE "repos/${GH_REPO}/issues/${PR_NUMBER}/labels/${REFUND_LABEL}" \
+              || echo "::warning::Could not remove ${REFUND_LABEL} from PR #${PR_NUMBER}"
+            exit 0
+          fi
+          LIVE_BASE=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.base.ref')
+          if [ "$LIVE_BASE" != "$BASE_REF" ]; then
+            echo "::notice::PR #${PR_NUMBER} now targets ${LIVE_BASE}, not ${BASE_REF}; the next sweep retries"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            GH_TOKEN="$REFUND_TOKEN" gh api --silent -X DELETE "repos/${GH_REPO}/issues/${PR_NUMBER}/labels/${REFUND_LABEL}" \
+              || echo "::warning::Could not remove ${REFUND_LABEL} from PR #${PR_NUMBER}"
             exit 0
           fi
           if ! [[ "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
@@ -807,12 +826,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
           PUSH_OUTCOME: ${{ steps.push.outcome }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          PUSHED_HEAD: ${{ steps.push.outputs.head }}
           STALLED: ${{ steps.post.outputs.stalled }}
         run: |
           set -euo pipefail
           # Never act on a PR the owner stopped or closed meanwhile.
           OK=$(GITHUB_OUTPUT='' bash .github/scripts/loop-eligible.sh "$PR" | sed -n 's/^output: ok=//p')
           if [ "$OK" != "true" ]; then exit 0; fi
+          # Only for the head this run worked on (or pushed): a newer head gets its own attempts.
+          EXPECTED="$BEFORE"
+          if [ "$PUSHED" = "true" ]; then EXPECTED="$PUSHED_HEAD"; fi
+          NOW=$(gh pr view "$PR" --json headRefOid --jq '.headRefOid')
+          if [ "$NOW" != "$EXPECTED" ]; then
+            echo "::notice::PR #${PR} moved on to ${NOW}; not reporting a failure for ${EXPECTED}"
+            exit 0
+          fi
           if [ "$PUSH_OUTCOME" = "failure" ]; then
             bash .github/scripts/loop-guard.sh "$PR" --escalate "the publisher refused the ${KIND} commits (a .github change, or they do not extend the PR head) (${RUN_URL})"
             exit 0
