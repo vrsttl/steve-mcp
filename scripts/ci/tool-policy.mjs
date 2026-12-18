@@ -55,9 +55,14 @@ const REGEX_AFTER = /(?:^|[=(,[:;{}?!&|+\-*%<>~^]|=>|(?:^|[^\w$])(?:return|typeo
 // A member named like a keyword (`obj. if(x)`, `o?.while(x)`) is a call, not a control head.
 const CONTROL_HEAD = /(?:^|[^\w$])(if|while|for\s+await|for|with)$/
 
+// `1.` is a number, not member access, so `1.\nif (x)` keeps its control head.
+const DECIMAL_END = /(?:^|[^\w$.])\d+\.$/
+
 function isControlHead(before) {
   const m = CONTROL_HEAD.exec(before)
-  return m !== null && !before.slice(0, before.length - m[1].length).trimEnd().endsWith('.')
+  if (m === null) return false
+  const prefix = before.slice(0, before.length - m[1].length).trimEnd()
+  return !prefix.endsWith('.') || DECIMAL_END.test(prefix)
 }
 
 export function stripComments(text) {
