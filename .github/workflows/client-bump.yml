@@ -290,12 +290,22 @@ jobs:
 
       - name: Bundle the commits and the report
         if: always() && steps.branch.outputs.exists == 'false'
+        env:
+          # Claude's text is cleaned before it leaves the job (artifacts are downloadable).
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: |
           set -euo pipefail
+          T="${RUNNER_TEMP}/trusted-scripts"
+          mkdir -p "$T"
+          for f in bundle-candidate.sh stage-out.sh clean-text.sh; do
+            git show "${GITHUB_SHA}:.github/scripts/${f}" > "${T}/${f}"
+          done
           OUT="${RUNNER_TEMP}/candidate"
-          git show "${GITHUB_SHA}:.github/scripts/bundle-candidate.sh" | bash -s -- "$GITHUB_SHA" "$OUT"
-          mkdir -p "${OUT}/out"
-          if [ -f /tmp/loop-out/report.md ]; then cp /tmp/loop-out/report.md "${OUT}/out/report.md"; fi
+          bash "${T}/bundle-candidate.sh" "$GITHUB_SHA" "$OUT"
+          bash "${T}/stage-out.sh" /tmp/loop-out "${OUT}/out"
+          rm -f "${OUT}/out/checks.txt" "${OUT}/out/roundtrip.txt"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.branch.outputs.exists == 'false'
@@ -658,19 +668,30 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           ROUNDTRIP_OUTCOME: ${{ steps.roundtrip.outcome }}
+          # Claude's text is cleaned before it leaves the job (artifacts are downloadable).
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           rm -f scripts/ci/.roundtrip-trusted.mjs
+          T="${RUNNER_TEMP}/trusted-scripts"
+          mkdir -p "$T"
+          for f in bundle-candidate.sh stage-out.sh clean-text.sh; do
+            git show "${GITHUB_SHA}:.github/scripts/${f}" > "${T}/${f}"
+          done
           OUT="${RUNNER_TEMP}/candidate"
-          git show "${GITHUB_SHA}:.github/scripts/bundle-candidate.sh" | bash -s -- "$BASE_HEAD" "$OUT"
-          mkdir -p "${OUT}/out"
-          if [ -f /tmp/loop-out/report.md ]; then cp /tmp/loop-out/report.md "${OUT}/out/report.md"; fi
-          if [ -f "$RUNNER_TEMP/checks/roundtrip.txt" ]; then cp "$RUNNER_TEMP/checks/roundtrip.txt" "${OUT}/out/roundtrip.txt"; fi
+          bash "${T}/bundle-candidate.sh" "$BASE_HEAD" "$OUT"
+          # Claude's report only; the check results come from the trusted steps, never from Claude.
+          bash "${T}/stage-out.sh" /tmp/loop-out "${OUT}/out"
+          rm -f "${OUT}/out/checks.txt" "${OUT}/out/roundtrip.txt"
+          mkdir -p "$RUNNER_TEMP/checks"
           {
             echo "claude=${CLAUDE_OUTCOME}"
             echo "verify=${VERIFY_OUTCOME}"
             echo "roundtrip=${ROUNDTRIP_OUTCOME:-skipped}"
-          } > "${OUT}/out/checks.txt"
+          } > "$RUNNER_TEMP/checks/checks.txt"
+          bash "${T}/stage-out.sh" "$RUNNER_TEMP/checks" "${OUT}/out"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.branch.outputs.skip == 'false'

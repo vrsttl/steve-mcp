@@ -120,6 +120,60 @@ describe('publish-candidate', () => {
     expect(() => git(t.remote, 'rev-parse', '--verify', '--quiet', 'spec/v1')).toThrow()
   })
 
+  it('refuses a .github change that a later commit reverts', () => {
+    const t = setup()
+    commit(t, '.github/workflows/x.yml', 'on: push\n')
+    git(t.author, 'rm', '--quiet', '.github/workflows/x.yml')
+    git(t.author, 'commit', '--quiet', '-m', 'revert')
+    const r = publish(t, bundle(t, t.base), t.base)
+    expect(r.status).toBe(1)
+    expect(r.out).toMatch(/changes \.github\//)
+  })
+
+  it('accepts a plain merge of the base branch even when the base changed .github', () => {
+    const t = setup()
+    commit(t, 'b.txt', 'b\n')
+    const head = git(t.author, 'rev-parse', 'HEAD')
+    git(t.author, 'push', '--quiet', 'origin', `${head}:refs/heads/spec/v1`)
+    // main moves on with a workflow change, then the PR branch merges it
+    git(t.author, 'switch', '--quiet', '-c', 'side', t.base)
+    commit(t, '.github/workflows/ci.yml', 'on: push\n')
+    git(t.author, 'push', '--quiet', 'origin', 'HEAD:main')
+    git(t.author, 'switch', '--quiet', '--detach', head)
+    git(t.author, 'merge', '--quiet', '--no-edit', 'side')
+    const r = publish(t, bundle(t, head), head)
+    expect(r.status, r.out).toBe(0)
+    expect(r.outputs).toContain('pushed=true')
+  })
+
+  it('reports a branch that moved on as stale instead of failing', () => {
+    const t = setup()
+    git(t.author, 'push', '--quiet', 'origin', `${t.base}:refs/heads/spec/v1`)
+    const other = join(t.dir, 'other')
+    git(t.dir, 'clone', '--quiet', '--branch', 'spec/v1', t.remote, other)
+    writeFileSync(join(other, 'c.txt'), 'c\n')
+    git(other, 'add', '.')
+    git(other, 'commit', '--quiet', '-m', 'sync')
+    git(other, 'push', '--quiet', 'origin', 'HEAD:spec/v1')
+    commit(t, 'b.txt', 'b\n')
+    const r = publish(t, bundle(t, t.base), t.base)
+    expect(r.status, r.out).toBe(0)
+    expect(r.outputs).toContain('stale=true')
+    expect(r.outputs).toContain('pushed=false')
+  })
+
+  it('scans files the candidate marks export-ignore', () => {
+    const t = setup()
+    commit(t, '.gitattributes', 'src/hidden.ts export-ignore\n')
+    commit(t, 'src/hidden.ts', 'x\n')
+    const scan = join(t.dir, 'scan.sh')
+    writeFileSync(scan, '#!/bin/sh\nif [ -f "$1/hidden.ts" ]; then echo "excluded endpoint"; exit 1; fi\n')
+    chmodSync(scan, 0o755)
+    const r = publish(t, bundle(t, t.base), t.base, { SCAN: scan, SCAN_SUBDIR: 'src' })
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('excluded endpoint')
+  })
+
   it('runs the trusted scan on the candidate tree and refuses when it fails', () => {
     const t = setup()
     commit(t, 'src/bad.ts', 'x\n')

@@ -84,7 +84,7 @@ jobs:
       - name: Check loop tooling on main
         id: tools
         run: |
-          for f in loop-guard.sh loop-recheck.sh loop-post.sh bundle-candidate.sh; do
+          for f in loop-guard.sh loop-recheck.sh loop-post.sh loop-eligible.sh bundle-candidate.sh stage-out.sh clean-text.sh; do
             if [ ! -f ".github/scripts/${f}" ]; then
               echo "::notice::.github/scripts/${f} is not on main yet; nothing to do"
               echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -131,6 +131,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
       id-token: write
     outputs:
       ran: ${{ steps.recheck.outputs.work }}
@@ -219,12 +220,15 @@ jobs:
         if: always() && steps.before.outputs.sha != ''
         env:
           BEFORE: ${{ steps.before.outputs.sha }}
+          # Claude's text is cleaned before it leaves the job (artifacts are downloadable).
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/candidate"
           bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
-          mkdir -p "${OUT}/out"
-          if [ -d /tmp/loop-out ]; then cp -R /tmp/loop-out/. "${OUT}/out/"; fi
+          bash _loop/.github/scripts/stage-out.sh /tmp/loop-out "${OUT}/out"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.before.outputs.sha != ''
@@ -262,7 +266,7 @@ jobs:
       - name: Check loop tooling on main
         id: tools
         run: |
-          for f in loop-guard.sh loop-recheck.sh loop-post.sh bundle-candidate.sh; do
+          for f in loop-guard.sh loop-recheck.sh loop-post.sh loop-eligible.sh bundle-candidate.sh stage-out.sh clean-text.sh; do
             if [ ! -f ".github/scripts/${f}" ]; then
               echo "::notice::.github/scripts/${f} is not on main yet; nothing to do"
               echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -406,12 +410,15 @@ jobs:
         if: always() && steps.before.outputs.sha != ''
         env:
           BEFORE: ${{ steps.before.outputs.sha }}
+          # Claude's text is cleaned before it leaves the job (artifacts are downloadable).
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/candidate"
           bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
-          mkdir -p "${OUT}/out"
-          if [ -d /tmp/loop-out ]; then cp -R /tmp/loop-out/. "${OUT}/out/"; fi
+          bash _loop/.github/scripts/stage-out.sh /tmp/loop-out "${OUT}/out"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.before.outputs.sha != ''
@@ -575,6 +582,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
       id-token: write
     env:
       BASE_REF: ${{ needs.dispatch-guard.outputs.base_ref }}
@@ -656,12 +664,15 @@ jobs:
         if: always() && steps.before.outputs.sha != ''
         env:
           BEFORE: ${{ steps.before.outputs.sha }}
+          # Claude's text is cleaned before it leaves the job (artifacts are downloadable).
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/candidate"
           bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
-          mkdir -p "${OUT}/out"
-          if [ -d /tmp/loop-out ]; then cp -R /tmp/loop-out/. "${OUT}/out/"; fi
+          bash _loop/.github/scripts/stage-out.sh /tmp/loop-out "${OUT}/out"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.before.outputs.sha != ''
@@ -705,8 +716,23 @@ jobs:
           name: loop-candidate
           path: ${{ runner.temp }}/candidate
 
+      # Claude failed: publish nothing (a lone RED commit must not land); the failure path below
+      # comments or escalates.
+      - name: Stop when Claude failed
+        if: env.CLAUDE != 'success'
+        run: |
+          echo "::error::Claude ended with '${CLAUDE}'; nothing is published"
+          exit 1
+
+      - name: Check the PR is still open and not stopped (before pushing)
+        id: eligible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/loop-eligible.sh "$PR"
+
       - name: Validate and push
         id: push
+        if: steps.eligible.outputs.ok == 'true'
         uses: ./.github/actions/publish-candidate
         with:
           bundle_dir: ${{ runner.temp }}/candidate
@@ -717,8 +743,16 @@ jobs:
           scan_subdir: ${{ env.SCAN_SUBDIR }}
           token: ${{ secrets.STEVE_CI_BOT_PAT }}
 
+      - name: Check the PR is still open and not stopped (before posting)
+        id: eligible_post
+        if: steps.eligible.outputs.ok == 'true' && steps.push.outputs.stale != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/loop-eligible.sh "$PR"
+
       - name: Post replies and comments, check progress
         id: post
+        if: steps.eligible_post.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
           PUSHED: ${{ steps.push.outputs.pushed }}
@@ -726,6 +760,12 @@ jobs:
             ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
             ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: bash .github/scripts/loop-post.sh "$PR" "$KIND" "${RUNNER_TEMP}/candidate/out" "$PUSHED"
+
+      # The branch moved on while Claude worked (a sync or another push): a race, not a failure.
+      # The next event or the hourly sweep looks again from the new head.
+      - name: Note a moved branch
+        if: steps.push.outputs.stale == 'true'
+        run: echo "::notice::${HEAD_REF} moved while the ${KIND} fix was written; nothing published, the next event retries"
 
       - name: Handle failure
         if: failure()
@@ -735,6 +775,9 @@ jobs:
           STALLED: ${{ steps.post.outputs.stalled }}
         run: |
           set -euo pipefail
+          # Never act on a PR the owner stopped or closed meanwhile.
+          OK=$(GITHUB_OUTPUT='' bash .github/scripts/loop-eligible.sh "$PR" | sed -n 's/^output: ok=//p')
+          if [ "$OK" != "true" ]; then exit 0; fi
           if [ "$PUSH_OUTCOME" = "failure" ]; then
             bash .github/scripts/loop-guard.sh "$PR" --escalate "the publisher refused the ${KIND} commits (a .github change, or they do not extend the PR head) (${RUN_URL})"
             exit 0

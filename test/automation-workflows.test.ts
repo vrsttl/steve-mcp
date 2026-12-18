@@ -201,6 +201,14 @@ describe('client-bump.yml', () => {
     ])
   })
 
+  it('cleans Claude text before upload and takes check results only from trusted steps', () => {
+    for (const name of ['bump', 'build']) {
+      const bundle = w.jobs[name].steps?.find((x) => x.name?.startsWith('Bundle the commits'))
+      expect(bundle?.run, name).toContain('stage-out.sh" /tmp/loop-out')
+      expect(bundle?.run, name).toContain('rm -f "${OUT}/out/checks.txt" "${OUT}/out/roundtrip.txt"')
+    }
+  })
+
   it('queues real runs and keeps dry runs in their own group', () => {
     const c = (w as unknown as { concurrency: { group: string; queue: string } }).concurrency
     expect(c.group).toContain("format('client-bump-dry-{0}', github.run_id)")
@@ -234,6 +242,26 @@ describe('review-loop.yml', () => {
           expect(checkout?.with?.ref, s.name).toBe('main')
         }
       }
+    }
+  })
+
+  it('publishes nothing when Claude failed, and re-reads the PR before pushing and before posting', () => {
+    const names = (w.jobs.publish.steps ?? []).map((x) => x.name)
+    const order = [
+      'Stop when Claude failed',
+      'Check the PR is still open and not stopped (before pushing)',
+      'Validate and push',
+      'Check the PR is still open and not stopped (before posting)',
+      'Post replies and comments, check progress',
+    ].map((n) => names.indexOf(n))
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+
+  it('cleans Claude text before it is uploaded', () => {
+    for (const name of ['review-fix', 'ci-fix', 'conflict-fix']) {
+      const bundle = w.jobs[name].steps?.find((x) => x.name === "Bundle the commits and Claude's files")
+      expect(bundle?.run, name).toContain('stage-out.sh /tmp/loop-out')
     }
   })
 

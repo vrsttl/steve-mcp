@@ -13,8 +13,9 @@
 #
 # Usage: loop-post.sh <pr> review|ci|conflict <out-dir> <pushed true|false>
 # Env: GH_REPO, GH_TOKEN (bot PAT), REDACT_VALUES, DRY_RUN=1.
-# Output (to $GITHUB_OUTPUT when set, always echoed): replies=N, escalated=true|false,
-#   stalled=true|false. Exit 1 when stalled, 2 on usage.
+# Output (to $GITHUB_OUTPUT when set, always echoed): replies=N, failed_posts=N,
+#   escalated=true|false, stalled=true|false. A failed post is counted and the rest still runs.
+#   Exit 1 when stalled, 2 on usage.
 set -euo pipefail
 
 PR="${1:-}"
@@ -53,6 +54,7 @@ clean() {
 
 # --- replies (review only) -------------------------------------------------------------
 REPLIES=0
+FAILED=0
 if [ "$KIND" = "review" ] && [ -d "$OUT/replies" ]; then
   THREADS="$TMP/threads.jsonl"
   GITHUB_OUTPUT='' THREADS_OUT="$THREADS" bash "$HERE/loop-recheck.sh" "$PR" review >/dev/null
@@ -64,8 +66,12 @@ if [ "$KIND" = "review" ] && [ -d "$OUT/replies" ]; then
       continue
     fi
     clean "$f" 20000 > "$TMP/reply.md"
-    mutate gh api --silent "repos/${GH_REPO}/pulls/${PR}/comments/${ID}/replies" -F "body=@${TMP}/reply.md"
-    REPLIES=$((REPLIES + 1))
+    if mutate gh api --silent "repos/${GH_REPO}/pulls/${PR}/comments/${ID}/replies" -F "body=@${TMP}/reply.md"; then
+      REPLIES=$((REPLIES + 1))
+    else
+      echo "::warning::Posting the reply to ${ID} failed"
+      FAILED=$((FAILED + 1))
+    fi
   done
 fi
 emit replies "$REPLIES"
@@ -73,8 +79,12 @@ emit replies "$REPLIES"
 # --- PR comment ------------------------------------------------------------------------
 if [ -s "$OUT/comment.md" ]; then
   clean "$OUT/comment.md" 20000 > "$TMP/comment.md"
-  mutate gh pr comment "$PR" --body-file "$TMP/comment.md"
+  if ! mutate gh pr comment "$PR" --body-file "$TMP/comment.md"; then
+    echo "::warning::Posting the PR comment failed"
+    FAILED=$((FAILED + 1))
+  fi
 fi
+emit failed_posts "$FAILED"
 
 # --- escalation ------------------------------------------------------------------------
 ESCALATED=false

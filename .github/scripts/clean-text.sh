@@ -15,4 +15,7 @@ MAX="$MAX" REDACT_VALUES="${REDACT_VALUES:-}" perl -0777 -ne '
   my @v = grep { length($_) >= 6 } map { s/^\s+|\s+$//gr } split /\n/, ($ENV{REDACT_VALUES} // "");
   for my $x (@v) { s/\Q$x\E/[redacted]/g }
   s/@(?=[A-Za-z0-9])/@\xe2\x80\x8b/g;
-  print substr($_, 0, $ENV{MAX});' "$FILE"
+  my $o = substr($_, 0, $ENV{MAX});
+  # Never end on half a UTF-8 character: drop at most three bytes of a cut sequence.
+  for (1 .. 3) { my $t = $o; last if utf8::decode($t); chop $o; }
+  print $o;' "$FILE"

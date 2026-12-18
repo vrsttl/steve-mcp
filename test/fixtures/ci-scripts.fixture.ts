@@ -95,3 +95,10 @@ export const openPrNothingAhead: GhRule[] = [
   { match: '^pr list --head spec/v2026-12-18 ', stdout: '[]' },
   { match: '^api repos/o/r/compare/main\\.\\.\\.spec/v2026-12-18 ', stdout: '0' },
 ]
+
+function eligibility(state: string, labels: string[]): GhRule[] {
+  return [{ match: '^pr view 7 --json state,labels$', stdout: JSON.stringify({ state, labels: labels.map((name) => ({ name })) }) }]
+}
+export const eligibleOpen = eligibility('OPEN', ['spec-drift'])
+export const eligibleStopped = eligibility('OPEN', ['spec-drift', 'needs-human-review'])
+export const eligibleClosed = eligibility('CLOSED', ['spec-drift'])

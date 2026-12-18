@@ -40,6 +40,9 @@ outputs:
   head:
     description: The pushed head SHA (or base.sha when nothing was pushed).
     value: ${{ steps.publish.outputs.head }}
+  stale:
+    description: "'true' when the branch moved on since the authoring job started (nothing pushed)."
+    value: ${{ steps.publish.outputs.stale }}
 
 runs:
   using: composite
@@ -64,6 +67,7 @@ runs:
           exit 1
         fi
         echo "head=${BASE}" >> "$GITHUB_OUTPUT"
+        echo "stale=false" >> "$GITHUB_OUTPUT"
         if [ ! -s "${BUNDLE_DIR}/candidate.bundle" ]; then
           echo "No new commits"
           echo "pushed=false" >> "$GITHUB_OUTPUT"
@@ -81,7 +85,13 @@ runs:
           echo "::error::The candidate does not extend ${BASE}"
           exit 1
         fi
-        CHANGED=$("${G[@]}" diff --name-only "origin/${COMPARE_REF}...${HEAD_SHA}" -- .github)
+        # The final tree AND every introduced commit (a change reverted later still lands in
+        # history). Merges count only for what they change beyond the automatic merge, so a
+        # plain merge of the base branch passes.
+        CHANGED=$( {
+          "${G[@]}" diff --name-only "origin/${COMPARE_REF}...${HEAD_SHA}" -- .github
+          "${G[@]}" log --format= --name-only --diff-merges=remerge "$HEAD_SHA" "^${BASE}" "^origin/${COMPARE_REF}" -- .github
+        } | sed '/^$/d' | sort -u)
         if [ -n "$CHANGED" ]; then
           echo "::error::The candidate changes .github/ (${CHANGED//$'\n'/, }); a human must review it"
           exit 1
@@ -90,12 +100,25 @@ runs:
           TREE="${RUNNER_TEMP}/candidate-tree"
           rm -rf "$TREE"
           mkdir -p "$TREE"
-          "${G[@]}" archive "$HEAD_SHA" | tar -x -C "$TREE"
+          # The committed blobs, independent of the candidate's .gitattributes (export-ignore).
+          GIT_INDEX_FILE="${RUNNER_TEMP}/candidate-scan.index" "${G[@]}" read-tree "$HEAD_SHA"
+          GIT_INDEX_FILE="${RUNNER_TEMP}/candidate-scan.index" "${G[@]}" checkout-index -a -f --prefix="${TREE}/"
           # shellcheck disable=SC2086  # SCAN is a trusted command line from the workflow
           $SCAN "${TREE}${SCAN_SUBDIR:+/${SCAN_SUBDIR}}"
         fi
-        "${G[@]}" -c credential.helper= push --quiet \
-          "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${HEAD_SHA}:refs/heads/${BRANCH}"
+        REMOTE_URL="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+        if ! "${G[@]}" -c credential.helper= push --quiet "$REMOTE_URL" "${HEAD_SHA}:refs/heads/${BRANCH}"; then
+          # A branch that moved on since the authoring job started is a race, not a policy breach.
+          NOW=$("${G[@]}" -c credential.helper= ls-remote "$REMOTE_URL" "refs/heads/${BRANCH}" | cut -f1)
+          if [ -n "$NOW" ] && [ "$NOW" != "$BASE" ]; then
+            echo "::warning::${BRANCH} moved to ${NOW} while the candidate was written; not pushing"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::Pushing to ${BRANCH} failed"
+          exit 1
+        fi
         echo "Pushed ${HEAD_SHA} to ${BRANCH}"
         echo "head=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
         echo "pushed=true" >> "$GITHUB_OUTPUT"

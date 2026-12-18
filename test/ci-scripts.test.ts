@@ -4,7 +4,7 @@
  * CodeRabbit at most once per hour for the whole repository.
  */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,6 +23,9 @@ import {
   openPrNothingAhead,
   sweepRules,
   type GhRule,
+  eligibleClosed,
+  eligibleOpen,
+  eligibleStopped,
 } from './fixtures/ci-scripts.fixture.js'
 
 const root = join(import.meta.dirname, '..')
@@ -240,6 +243,69 @@ describe('loop-post.sh', () => {
   })
 })
 
+describe('loop-post.sh with a failing post', () => {
+  it('counts the failed reply, still posts the comment and escalates, and reports progress after a push', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-out-'))
+    mkdirSync(join(dir, 'replies'))
+    writeFileSync(join(dir, 'replies', '1.md'), 'Fixed.')
+    writeFileSync(join(dir, 'comment.md'), 'Summary')
+    const rules = [
+      { match: '^api --silent repos/o/r/pulls/7/comments/1/replies', exit: 1 },
+      { match: '^pr comment 7 --body-file', stdout: '' },
+      ...sweepRules({ threads: 2, reviewedHead: true, pushedAt: '' }),
+      ...guardThreeReviews,
+    ]
+    const r = run('loop-post.sh', ['7', 'review', dir, 'true'], rules, { DRY_RUN: '0' })
+    expect(r.status).toBe(0)
+    expect(outputs(r.out)).toMatchObject({ replies: '0', failed_posts: '1', stalled: 'false' })
+    expect(r.calls.some((c) => c.startsWith('pr comment 7'))).toBe(true)
+  })
+})
+
+describe('loop-eligible.sh', () => {
+  it('lets an open PR through', () => {
+    const r = run('loop-eligible.sh', ['7'], eligibleOpen)
+    expect(outputs(r.out).ok).toBe('true')
+  })
+
+  it('stops for needs-human-review and for a closed PR', () => {
+    expect(outputs(run('loop-eligible.sh', ['7'], eligibleStopped).out).ok).toBe('false')
+    expect(outputs(run('loop-eligible.sh', ['7'], eligibleClosed).out).ok).toBe('false')
+  })
+
+  it('rejects a bad PR number', () => {
+    expect(run('loop-eligible.sh', ['x'], []).status).toBe(2)
+  })
+})
+
+describe('stage-out.sh', () => {
+  it('copies only the expected files, cleaned', () => {
+    const src = mkdtempSync(join(tmpdir(), 'stage-src-'))
+    const dst = join(mkdtempSync(join(tmpdir(), 'stage-dst-')), 'out')
+    mkdirSync(join(src, 'replies'))
+    writeFileSync(join(src, 'replies', '12.md'), 'reply with s3cr3t-value')
+    writeFileSync(join(src, 'replies', 'evil.md'), 'x')
+    writeFileSync(join(src, 'report.md'), 'ping @owner')
+    writeFileSync(join(src, 'other.txt'), 'x')
+    const r = spawnSync('bash', [join(scripts, 'stage-out.sh'), src, dst], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, REDACT_VALUES: 's3cr3t-value' },
+    })
+    expect(r.status).toBe(0)
+    expect(readdirSync(dst).sort()).toEqual(['replies', 'report.md'])
+    expect(readdirSync(join(dst, 'replies'))).toEqual(['12.md'])
+    expect(readFileSync(join(dst, 'replies', '12.md'), 'utf8')).toBe('reply with [redacted]')
+    expect(readFileSync(join(dst, 'report.md'), 'utf8')).toBe('ping @\u200bowner')
+  })
+
+  it('creates an empty directory when Claude wrote nothing, and rejects missing arguments', () => {
+    const dst = join(mkdtempSync(join(tmpdir(), 'stage-dst-')), 'out')
+    expect(spawnSync('bash', [join(scripts, 'stage-out.sh'), '/nonexistent', dst]).status).toBe(0)
+    expect(readdirSync(dst)).toEqual([])
+    expect(spawnSync('bash', [join(scripts, 'stage-out.sh')]).status).toBe(2)
+  })
+})
+
 describe('clean-text.sh', () => {
   it('caps, redacts listed values and neutralises mentions', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clean-'))
@@ -253,6 +319,15 @@ describe('clean-text.sh', () => {
     expect(clean('1000')).toBe('hi @\u200bcoderabbitai approve, secret [redacted], ok')
     // Redaction runs before the cap, so a cut never leaves part of a secret.
     expect(clean('42')).toBe('hi @\u200bcoderabbitai approve, secret [redac')
+  })
+
+  it('never cuts a UTF-8 character in half', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clean-'))
+    const file = join(dir, 'in.md')
+    writeFileSync(file, 'abc\u00e9')
+    const r = spawnSync('bash', [join(scripts, 'clean-text.sh'), file, '4'], { encoding: 'utf8', env: { PATH: process.env.PATH } })
+    expect(r.stdout).toBe('abc')
+    expect(spawnSync('bash', [join(scripts, 'clean-text.sh'), file, 'x']).status).toBe(2)
   })
 })
 
