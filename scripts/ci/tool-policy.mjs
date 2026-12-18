@@ -29,14 +29,31 @@ export function exclusionReason(operation) {
   return null
 }
 
-// `api.POST(`, `api.POST (`, `api['POST'](` and `` api[`POST`]( ``; a method taken without a
-// call right after it (`const write = api.PATCH`) is reported as indirect. Bracket access needs a
-// receiver, so an array literal such as `['GET']` is not a method.
+// Dot calls (`api.POST(`, `api.POST (`) and bracket calls (`api['POST'](`, `` api[`POST`]( ``,
+// `api?.['POST'](`, `api /* x */ ['POST'](`). A method taken without a call right after it
+// (`const write = api.PATCH`) is reported as indirect. A bracket counts as access unless what
+// precedes it makes it an array literal (an operator, an opening bracket, a keyword such as
+// `return`), so the scan fails closed on anything unusual.
 const METHODS = 'GET|HEAD|POST|PUT|PATCH|DELETE'
-const CALL = new RegExp(
-  `(?:\\.\\s*(${METHODS})\\b|(?<=[\\w$)\\]]\\s*)\\[\\s*(['"\`])(${METHODS})\\2\\s*\\])(?:\\s*\\(\\s*([^,)]*))?`,
-  'g',
-)
+const DOT = new RegExp(`\\.\\s*(${METHODS})\\b(?:\\s*\\(\\s*([^,)]*))?`, 'g')
+const BRACKET = new RegExp(`\\[\\s*(['"\`])(${METHODS})\\1\\s*\\](?:\\s*\\(\\s*([^,)]*))?`, 'g')
+const LITERAL_AFTER_TOKEN = /(?:=>|[=(,[:;{?!&|+\-*%<>~^])$/
+const LITERAL_AFTER_KEYWORD = /(?:^|[^\w$])(?:return|typeof|case|yield|await|void|in|of|throw|else|do|delete|new|instanceof)$/
+
+function isArrayLiteral(text, index) {
+  const before = text.slice(0, index).trimEnd()
+  return before === '' || LITERAL_AFTER_TOKEN.test(before) || LITERAL_AFTER_KEYWORD.test(before)
+}
+
+function methodUses(text) {
+  const uses = []
+  for (const m of text.matchAll(DOT)) uses.push({ index: m.index, method: m[1], arg: m[2] })
+  for (const m of text.matchAll(BRACKET)) {
+    if (!isArrayLiteral(text, m.index)) uses.push({ index: m.index, method: m[2], arg: m[3] })
+  }
+  return uses.sort((x, y) => x.index - y.index)
+}
+
 const INDIRECT = 'a Steve method must be called directly with a literal path so the exclusion scan can check it'
 
 function literalPath(arg) {
@@ -48,13 +65,12 @@ function literalPath(arg) {
 export function scanSources(files) {
   const violations = []
   for (const file of files) {
-    for (const hit of file.text.matchAll(CALL)) {
-      const method = hit[1] ?? hit[3]
-      if (hit[4] === undefined) {
+    for (const { method, arg } of methodUses(file.text)) {
+      if (arg === undefined) {
         violations.push({ path: file.path, call: `${method} <indirect>`, reason: INDIRECT })
         continue
       }
-      const path = literalPath(hit[4])
+      const path = literalPath(arg)
       if (path === null) {
         violations.push({ path: file.path, call: `${method} <dynamic>`, reason: DYNAMIC })
         continue
