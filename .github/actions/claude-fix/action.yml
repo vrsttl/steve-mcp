@@ -111,6 +111,13 @@ runs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
         fi
 
+    # The usage logger runs after Claude, and Claude's Bash can write any file. Its text is kept
+    # in a step output (held by the runner, out of Claude's reach) before Claude starts.
+    - name: Keep the usage logger
+      id: usage_script
+      shell: bash
+      run: echo "b64=$(base64 -w0 "${GITHUB_ACTION_PATH}/../../scripts/claude-usage.sh")" >> "$GITHUB_OUTPUT"
+
     - name: Run Claude Code
       id: claude
       uses: anthropics/claude-code-action@c0949c50a78c1ec8ce2647db36629b870e715d0c # v1.0.268
@@ -162,11 +169,12 @@ runs:
           ${{ inputs.prompt }}
 
     # Turns and notional cost (subscription token) of every run, visible in the job summary.
-    # Writes the summary only; no secret is passed to it.
+    # Runs the copy kept before Claude started; no secret is passed to it.
     - name: Log the Claude usage
       if: always() && steps.claude.outcome != 'skipped'
       shell: bash
       env:
         EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         LABEL: ${{ github.job }}
-      run: bash "${GITHUB_ACTION_PATH}/../../scripts/claude-usage.sh" "$EXECUTION_FILE"
+        USAGE_SCRIPT: ${{ steps.usage_script.outputs.b64 }}
+      run: bash -c "$(base64 -d <<<"$USAGE_SCRIPT")" claude-usage.sh "$EXECUTION_FILE"
