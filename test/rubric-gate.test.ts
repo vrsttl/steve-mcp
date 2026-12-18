@@ -9,7 +9,7 @@ describe('gate', () => {
 
   it('builds a YES that passes the policy', () => {
     expect(result.errors).toEqual([])
-    expect(result.build.map((e) => [e.operation, e.slug, e.answers?.tool])).toEqual([['GET /widget', 'get-widget', 'widget_list']])
+    expect(result.build.map((e) => [e.operation, e.slug, e.answers?.tool])).toEqual([['GET /widget', 'get-widget-7015d0a5', 'widget_list']])
   })
 
   it('turns a YES on an excluded endpoint into a NO, and declines excluded endpoints nobody judged', () => {
@@ -59,7 +59,12 @@ describe('gate', () => {
 
 describe('slugFor', () => {
   it('makes a branch-safe slug', () => {
-    expect(slugFor('GET /delivery/{deliveryNumber}/shipment')).toBe('get-delivery-deliverynumber-shipment')
+    expect(slugFor('GET /delivery/{deliveryNumber}/shipment')).toBe('get-delivery-deliverynumber-shipment-0d21f23b')
+  })
+
+  it('keeps operations apart that read the same once punctuation is dropped', () => {
+    expect(slugFor('GET /delivery/{x}')).not.toBe(slugFor('GET /delivery-x'))
+    expect(slugFor('GET /delivery-x')).toBe(slugFor('GET /delivery-x'))
   })
 })
 
@@ -110,8 +115,10 @@ describe('main', () => {
   it('writes the build list, the PR bodies and the decline issue', () => {
     const run = io({ 's.json': summary, 'j.json': JSON.stringify(judgment) })
     expect(main(['--summary', 's.json', '--judgment', 'j.json', '--version', '0.3.0', '--out', 'out'], run.io)).toBe(0)
-    expect(JSON.parse(run.written['out/build.json'])).toEqual([{ slug: 'get-widget', operation: 'GET /widget', tool: 'widget_list' }])
-    expect(run.written['out/build-get-widget.md']).toContain('widget_list')
+    expect(JSON.parse(run.written['out/build.json'])).toEqual([
+      { slug: 'get-widget-7015d0a5', branch: 'tool/0.3.0/get-widget-7015d0a5', operation: 'GET /widget', tool: 'widget_list' },
+    ])
+    expect(run.written['out/build-get-widget-7015d0a5.md']).toContain('widget_list')
     expect(run.written['out/decline.md']).toContain('POST /auth/role/{roleCode}')
     expect(run.out).toEqual(['build_count=1', 'decline_count=3'])
   })

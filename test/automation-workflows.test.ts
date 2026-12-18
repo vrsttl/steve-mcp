@@ -241,6 +241,14 @@ describe('client-bump.yml', () => {
     expect(step(w.jobs['bump-publish'], 'Resolve the bump head').run).toContain('if [ "$STALE" = "true" ]; then')
   })
 
+  it('names every tool branch, artifact and body by the release-scoped identity from the gate', () => {
+    const text = raw('client-bump.yml')
+    expect(text).not.toMatch(/tool\/\$\{SLUG\}|tool\/\$\{\{ matrix\.entry\.slug \}\}/)
+    expect(w.jobs.build.env?.BRANCH).toBe('${{ matrix.entry.branch }}')
+    expect(w.jobs['build-publish'].env?.BRANCH).toBe('${{ matrix.entry.branch }}')
+    expect(step(w.jobs['build-publish'], 'Validate and push').with?.branch).toBe('${{ env.BRANCH }}')
+  })
+
   it('queues real runs and keeps dry runs in their own group', () => {
     const c = (w as unknown as { concurrency: { group: string; queue: string } }).concurrency
     expect(c.group).toContain("format('client-bump-dry-{0}', github.run_id)")
