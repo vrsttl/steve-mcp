@@ -213,10 +213,14 @@ describe('scanSources against the client used as a value', () => {
       'const client = ctx.steve.api',
       "const viaString = steve['api']",
       'const { api } = steve',
+      "const { 'api': quoted } = steve",
+      "const { ['api']: computed } = steve",
       "await ctx.steve.api.GET('/delivery', {})",
       "await steve['api']['GET']('/product', {})",
     ].join('\n')
     expect(scanSources([{ path: 'src/tools/v.ts', text }]).map((v) => v.call)).toEqual([
+      '<client> <indirect>',
+      '<client> <indirect>',
       '<client> <indirect>',
       '<client> <indirect>',
       '<client> <indirect>',
