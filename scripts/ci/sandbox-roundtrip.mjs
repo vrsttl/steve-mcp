@@ -35,7 +35,13 @@ export function parseCalls(text) {
   return calls
 }
 
-const codeOf = (answer) => (answer.body?.error && typeof answer.body.error.code === 'string' ? answer.body.error.code : 'UNKNOWN')
+// Only a plain code is printed; anything else could carry response data.
+const PLAIN_CODE = /^[A-Z][A-Z_]{1,40}$/
+const codeOf = (answer) => {
+  const code = answer.body?.error?.code
+  if (typeof code !== 'string') return 'UNKNOWN'
+  return PLAIN_CODE.test(code) ? code : 'UNRECOGNIZED'
+}
 
 export async function runCalls(calls, callTool) {
   const results = []
