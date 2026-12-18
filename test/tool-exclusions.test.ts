@@ -97,9 +97,17 @@ describe('scanSources against evasive call forms', () => {
   })
 })
 
+describe('scanSources against optional chaining and comments', () => {
+  it('sees bracket calls after ?. and after a comment', () => {
+    const text = "await api?.['POST']('/auth/role', {})\nawait api /* why */ ['DELETE']('/auth/role/{roleCode}', {})"
+    expect(scanSources([{ path: 'src/tools/x.ts', text }]).map((v) => v.call)).toEqual(['POST /auth/role', 'DELETE /auth/role/{roleCode}'])
+  })
+})
+
 describe('scanSources against plain data', () => {
   it('does not read an array of method names as a Steve call', () => {
-    const text = "const methods = ['GET', 'POST']\nconst read = [`GET`]\nexport const list = ( ['DELETE'] )"
+    const text =
+      "const methods = ['GET', 'POST']\nconst read = [`GET`]\nexport const list = ( ['DELETE'] )\nfunction f() { return ['GET'] }\nconst t = ok ? ['PUT'] : []"
     expect(scanSources([{ path: 'src/tools/data.ts', text }])).toEqual([])
   })
 })
