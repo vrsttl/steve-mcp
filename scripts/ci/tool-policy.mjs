@@ -53,10 +53,25 @@ function memberMethod(ts, node) {
   return null
 }
 
+// The Steve client is always reached as `<x>.api` (ctx.steve.api, steve.api). Any use of it other
+// than a literal method member (`api.POST`, `api['POST']`) can carry it to a call the scan cannot
+// read (`const c = steve.api`, `steve.api[m].bind(...)`, `const { api } = steve`).
+function isClientRef(ts, node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === 'api'
+  return ts.isElementAccessExpression(node) && literalKey(ts, node.argumentExpression) === 'api'
+}
+
+function literalKey(ts, key) {
+  return ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key) ? key.text : null
+}
+
 function methodUses(ts, file) {
   const source = ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   const uses = []
   const visit = (node) => {
+    if (isClientRef(ts, node) && !(memberMethod(ts, node.parent) && node.parent.expression === node)) {
+      uses.push({ method: '<client>', indirect: true })
+    }
     // `api[m](...)`: a computed key can name any method, so a call through it is never checked.
     if (
       ts.isElementAccessExpression(node) &&
@@ -71,6 +86,7 @@ function methodUses(ts, file) {
     // `const { POST } = api` or `{ PATCH: write }`: the method leaves the call site.
     if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
       const key = node.propertyName ?? node.name
+      if (ts.isIdentifier(key) && key.text === 'api') uses.push({ method: '<client>', indirect: true })
       // `{ ['PUT']: p }` names a method; `{ [k]: q }` can name any of them.
       const literal = ts.isComputedPropertyName(key) ? key.expression : key
       const isName = ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal) || (ts.isIdentifier(literal) && literal === key)

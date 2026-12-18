@@ -179,14 +179,22 @@ describe('scanSources against computed and destructured methods', () => {
       'const { [a + b]: r } = steve.api',
     ].join('\n')
     expect(scanSources([{ path: 'src/tools/k.ts', text }]).map((v) => v.call)).toEqual([
+      // the client used as a value is flagged on its own as well (see below)
       '<computed> <indirect>',
+      '<client> <indirect>',
       'POST /auth/role',
       'POST <indirect>',
+      '<client> <indirect>',
       'PATCH <indirect>',
+      '<client> <indirect>',
       'DELETE <indirect>',
+      '<client> <indirect>',
       'PUT <indirect>',
+      '<client> <indirect>',
       '<computed> <indirect>',
+      '<client> <indirect>',
       '<computed> <indirect>',
+      '<client> <indirect>',
     ])
   })
 
