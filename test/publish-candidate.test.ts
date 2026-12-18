@@ -4,7 +4,7 @@
  * non-descendant, a .github change and a failing scan. Hooks never run.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -50,6 +50,7 @@ function bundle(t: ReturnType<typeof setup>, from: string) {
   mkdirSync(out)
   writeFileSync(join(out, 'base.sha'), `${from}\n`)
   if (git(t.author, 'rev-parse', 'HEAD') !== from) git(t.author, 'bundle', 'create', '--quiet', join(out, 'candidate.bundle'), `${from}..HEAD`)
+  writeFileSync(join(out, 'complete'), 'bundle\n')
   return out
 }
 
@@ -101,6 +102,17 @@ describe('publish-candidate', () => {
     const r = publish(t, bundle(t, t.base), t.base)
     expect(r.status).toBe(0)
     expect(r.outputs).toContain('pushed=false')
+  })
+
+  it('refuses a handoff whose bundling did not complete (refused or failed), even without a bundle', () => {
+    const t = setup()
+    commit(t, 'b.txt', 'b\n')
+    const out = bundle(t, t.base)
+    rmSync(join(out, 'complete'))
+    rmSync(join(out, 'candidate.bundle'))
+    const r = publish(t, out, t.base)
+    expect(r.status).toBe(1)
+    expect(r.out).toMatch(/did not finish bundling/)
   })
 
   it('refuses a base.sha that differs from the authoring job output', () => {
@@ -201,6 +213,7 @@ describe('bundle-candidate.sh', () => {
     expect(r.status, r.out).toBe(0)
     expect(readFileSync(join(r.dir, 'base.sha'), 'utf8').trim()).toBe(t.base)
     expect(spawnSync('test', ['-s', join(r.dir, 'candidate.bundle')]).status).toBe(0)
+    expect(readFileSync(join(r.dir, 'complete'), 'utf8').trim()).toBe('bundle')
   })
 
   it('refuses commits that carry a listed value, even when a later commit removes it', () => {
@@ -211,6 +224,7 @@ describe('bundle-candidate.sh', () => {
     expect(r.status).toBe(1)
     expect(r.out).toContain('contains a sandbox credential')
     expect(spawnSync('test', ['-e', join(r.dir, 'candidate.bundle')]).status).toBe(1)
+    expect(spawnSync('test', ['-e', join(r.dir, 'complete')]).status).toBe(1)
   })
 
   it('refuses a value that only a merge resolution adds', () => {
@@ -232,6 +246,7 @@ describe('bundle-candidate.sh', () => {
     const r = bundleIt(t, '')
     expect(r.status).toBe(0)
     expect(r.out).toContain('No new commits')
+    expect(readFileSync(join(r.dir, 'complete'), 'utf8').trim()).toBe('none')
     expect(spawnSync('bash', [script, 'nope', t.dir], { cwd: t.author }).status).toBe(2)
   })
 })

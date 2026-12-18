@@ -66,6 +66,12 @@ runs:
           echo "::error::The candidate's base.sha does not match the commit the authoring job started from"
           exit 1
         fi
+        # bundle-candidate.sh writes `complete` last: without it the authoring job refused or
+        # failed to bundle, which must never pass for "no new commits".
+        if [ ! -f "${BUNDLE_DIR}/complete" ]; then
+          echo "::error::The authoring job did not finish bundling (refused or failed); publishing nothing"
+          exit 1
+        fi
         echo "head=${BASE}" >> "$GITHUB_OUTPUT"
         echo "stale=false" >> "$GITHUB_OUTPUT"
         if [ ! -s "${BUNDLE_DIR}/candidate.bundle" ]; then

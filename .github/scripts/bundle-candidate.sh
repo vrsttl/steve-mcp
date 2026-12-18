@@ -3,7 +3,9 @@
 # (.github/actions/publish-candidate). Only committed work travels; the publisher validates it.
 # The bundle is an artifact anyone with read access can download, so commits that contain a
 # value listed in REDACT_VALUES (newline-separated, 6+ characters, as in clean-text.sh), in a
-# file version or a commit message, are refused and nothing is bundled.
+# file version, a merge resolution or a commit message, are refused and nothing is bundled.
+# On success it writes <out-dir>/complete; the publisher refuses a handoff without it (a refused
+# or failed bundle never looks like "no new commits").
 # Usage: bundle-candidate.sh <base-sha> <out-dir>
 set -euo pipefail
 BASE="${1:-}"
@@ -13,26 +15,34 @@ if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || [ -z "$OUT" ]; then
   exit 2
 fi
 mkdir -p "$OUT"
+rm -f "$OUT/complete" "$OUT/candidate.bundle"
 echo "$BASE" > "$OUT/base.sha"
 HEAD_SHA=$(git rev-parse HEAD)
 if [ "$HEAD_SHA" = "$BASE" ]; then
   echo "No new commits on top of ${BASE}"
+  echo none > "$OUT/complete"
   exit 0
 fi
 
-PATTERNS="$(mktemp)"
-printf '%s\n' "${REDACT_VALUES:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | awk 'length($0) >= 6' > "$PATTERNS"
-if [ -s "$PATTERNS" ]; then
-  # Every commit's message and full patch, merges against each parent (-m), text forced so
-  # binary files are searched too.
-  # grep reads all input (no -q): an early exit would SIGPIPE git log and fail the pipeline.
-  if git log -p -m --text --format='%B' "${BASE}..HEAD" | grep -F -f "$PATTERNS" >/dev/null; then
-    rm -f "$PATTERNS"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+printf '%s\n' "${REDACT_VALUES:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | awk 'length($0) >= 6' > "$TMP/patterns"
+if [ -s "$TMP/patterns" ]; then
+  # Every commit's message and full patch, merges against each parent (-m), as raw text (no
+  # textconv drivers, binary files included). A failing log stops the script (set -e).
+  git log -p -m --text --no-textconv --format='%B' "${BASE}..HEAD" > "$TMP/log"
+  STATUS=0
+  grep -F -f "$TMP/patterns" "$TMP/log" >/dev/null || STATUS=$?
+  if [ "$STATUS" -eq 0 ]; then
     echo "::error::A commit on top of ${BASE} contains a sandbox credential; nothing is bundled"
     exit 1
   fi
+  if [ "$STATUS" -ne 1 ]; then
+    echo "::error::The credential screen failed (grep status ${STATUS}); nothing is bundled"
+    exit 1
+  fi
 fi
-rm -f "$PATTERNS"
 
 git bundle create --quiet "$OUT/candidate.bundle" "${BASE}..HEAD"
 echo "Bundled $(git rev-list --count "${BASE}..HEAD") commit(s): ${BASE}..${HEAD_SHA}"
+echo bundle > "$OUT/complete"
