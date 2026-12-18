@@ -213,6 +213,20 @@ describe('bundle-candidate.sh', () => {
     expect(spawnSync('test', ['-e', join(r.dir, 'candidate.bundle')]).status).toBe(1)
   })
 
+  it('refuses a value that only a merge resolution adds', () => {
+    const t = setup()
+    git(t.author, 'switch', '--quiet', '-c', 'side')
+    commit(t, 'b.txt', 'b\n')
+    git(t.author, 'switch', '--quiet', '--detach', t.base)
+    git(t.author, 'merge', '--quiet', '--no-ff', '--no-commit', 'side')
+    writeFileSync(join(t.author, 'leak.txt'), 'token s3cr3t-value\n')
+    git(t.author, 'add', 'leak.txt')
+    git(t.author, 'commit', '--quiet', '--no-edit')
+    const r = bundleIt(t, 's3cr3t-value')
+    expect(r.status, r.out).toBe(1)
+    expect(r.out).toContain('contains a sandbox credential')
+  })
+
   it('writes only base.sha when there is nothing new, and rejects a bad base', () => {
     const t = setup()
     const r = bundleIt(t, '')

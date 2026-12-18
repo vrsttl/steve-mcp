@@ -23,9 +23,10 @@ fi
 PATTERNS="$(mktemp)"
 printf '%s\n' "${REDACT_VALUES:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | awk 'length($0) >= 6' > "$PATTERNS"
 if [ -s "$PATTERNS" ]; then
-  # Every commit's message and full patch (text forced, so binary files are searched too).
+  # Every commit's message and full patch, merges against each parent (-m), text forced so
+  # binary files are searched too.
   # grep reads all input (no -q): an early exit would SIGPIPE git log and fail the pipeline.
-  if git log -p --text --format='%B' "${BASE}..HEAD" | grep -F -f "$PATTERNS" >/dev/null; then
+  if git log -p -m --text --format='%B' "${BASE}..HEAD" | grep -F -f "$PATTERNS" >/dev/null; then
     rm -f "$PATTERNS"
     echo "::error::A commit on top of ${BASE} contains a sandbox credential; nothing is bundled"
     exit 1
