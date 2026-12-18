@@ -1,6 +1,6 @@
 /** Every workflow parses, and the release workflow publishes through npm trusted publishing (OIDC) only. */
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
@@ -24,6 +24,22 @@ describe('.github/workflows', () => {
   })
 })
 
+describe('dependencies come from the public npm registry only', () => {
+  const root = fileURLToPath(new URL('../', import.meta.url))
+
+  it.each(readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)))('%s neither reads GitHub Packages nor passes a registry token', (file) => {
+    const raw = text(file)
+    expect(raw).not.toMatch(/npm\.pkg\.github\.com/)
+    expect(raw).not.toMatch(/packages:\s*read/)
+    expect(raw).not.toMatch(/NODE_AUTH_TOKEN:/)
+  })
+
+  it('has no repository .npmrc and a lockfile without GitHub Packages tarballs', () => {
+    expect(existsSync(`${root}.npmrc`)).toBe(false)
+    expect(readFileSync(`${root}pnpm-lock.yaml`, 'utf8')).not.toMatch(/npm\.pkg\.github\.com/)
+  })
+})
+
 describe('.github/workflows/release.yml', () => {
   const raw = text('release.yml')
   const workflow = parse(raw)
@@ -35,9 +51,9 @@ describe('.github/workflows/release.yml', () => {
     expect(workflow.on).toEqual({ push: { tags: ['v*.*.*'] } })
   })
 
-  it('grants each job only what it uses: OIDC and package reads to publish, repository writes to the release', () => {
+  it('grants each job only what it uses: OIDC to publish, repository writes to the release', () => {
     expect(workflow.permissions).toEqual({})
-    expect(workflow.jobs.publish.permissions).toEqual({ contents: 'read', 'id-token': 'write', packages: 'read' })
+    expect(workflow.jobs.publish.permissions).toEqual({ contents: 'read', 'id-token': 'write' })
     expect(workflow.jobs['github-release'].permissions).toEqual({ contents: 'write' })
     expect(Object.keys(workflow.jobs)).toEqual(['publish', 'github-release'])
   })
@@ -64,10 +80,9 @@ describe('.github/workflows/release.yml', () => {
     expect(runs(/corepack enable/)).toHaveLength(1)
   })
 
-  it('gives the GitHub Packages token to the install step only', () => {
-    const withToken = steps.filter((s) => s.env && 'NODE_AUTH_TOKEN' in s.env)
-    expect(withToken).toHaveLength(1)
-    expect(withToken[0].run).toMatch(/pnpm install --frozen-lockfile/)
+  it('installs dependencies without any registry token', () => {
+    expect(steps.filter((s) => s.env && 'NODE_AUTH_TOKEN' in s.env)).toEqual([])
+    expect(runs(/pnpm install --frozen-lockfile/)).toHaveLength(1)
   })
 
   it('checks, tests and builds, then guards the version before publishing, each command in its own step', () => {

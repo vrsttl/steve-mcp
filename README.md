@@ -4,6 +4,10 @@
 
 A local Model Context Protocol (MCP) server that gives AI apps tools for the Steve Fulfillment API v2: read tools for orders, deliveries, stock, products, inbound deliveries and reports, and write tools (each previewed, then confirmed) for minimum stock, product drafts, inbound deliveries and orders. It runs on your own computer over stdio. Built on `@vrsttl/steve-api-client`.
 
+## Disclaimer
+
+This is an unofficial project, not affiliated with or endorsed by niceshops. The software is provided "as is", without warranty of any kind. You use it entirely at your own risk. The authors and contributors accept no responsibility or liability for any use of this package or its results, including orders, cancellations, stock changes or other data written to your Steve account, lost sales, fees or other costs. This applies to every published version of this package, past and future. Check every preview before you confirm a write, and test against the sandbox first. The full terms are in [LICENSE](LICENSE) (MIT).
+
 ## Privacy model
 
 - **Local only.** Each operator runs steve-mcp on their own device with their own niceshops API credentials. There is no hosted server and nothing to sign up for. (An earlier hosted version is retired.)
@@ -299,7 +303,7 @@ niceshops allows about **10 000 + 100 x orders** requests per 14 days per API ac
 
 ## Development
 
-Requires Node 22+ and pnpm 10. Only development needs GitHub Packages: `@vrsttl/steve-api-client` comes from there, so export a token with `read:packages` as `NODE_AUTH_TOKEN` before `pnpm install`. The build bundles it (and every other dependency) into `dist/steve-mcp.js`, so the published package installs from the public npm registry alone; `pnpm check:pack` proves that by installing the packed tarball with no npm config or token.
+Requires Node 22+ and pnpm 10. Every dependency, `@vrsttl/steve-api-client` included, comes from the public npm registry, so building and testing need no token and no `.npmrc`. The build bundles every dependency into `dist/steve-mcp.js`, so the published package has no runtime dependencies; `pnpm check:pack` proves it installs by installing the packed tarball with no npm config or token.
 
 ```bash
 pnpm install

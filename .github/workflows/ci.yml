@@ -13,8 +13,6 @@ concurrency:
 
 permissions:
   contents: read
-  # @vrsttl/steve-api-client is installed from GitHub Packages.
-  packages: read
 
 jobs:
   tests:
@@ -34,8 +32,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Type-check
         run: pnpm typecheck

@@ -22,8 +22,6 @@ jobs:
       contents: read
       # Lets npm exchange a GitHub OIDC token for a short-lived publish token.
       id-token: write
-      # @vrsttl/steve-api-client (dev dependency) is installed from GitHub Packages.
-      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,8 +45,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Type-check
         run: pnpm typecheck
@@ -84,7 +80,6 @@ jobs:
           path: steve-mcp.mcpb
           if-no-files-found: error
 
-      # Unscoped package: the repo .npmrc only maps @vrsttl to GitHub Packages, and
       # publishConfig plus --registry pin registry.npmjs.org. npm authenticates with
       # the OIDC token and adds a provenance attestation when the repository is public.
       - name: Publish to npm
