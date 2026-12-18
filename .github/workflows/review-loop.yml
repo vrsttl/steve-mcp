@@ -636,7 +636,8 @@ jobs:
           PR_NUMBER: ${{ inputs.pr }}
         run: |
           set -euo pipefail
-          REMOTE=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')
+          # Head and base from one response, so they describe the same moment.
+          read -r REMOTE LIVE_BASE < <(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '"\(.head.sha) \(.base.ref)"')
           LOCAL=$(git rev-parse HEAD)
           if ! [[ "$REMOTE" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Could not read the PR head; stopping"
@@ -650,7 +651,6 @@ jobs:
               || echo "::warning::Could not remove ${REFUND_LABEL} from PR #${PR_NUMBER}"
             exit 0
           fi
-          LIVE_BASE=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.base.ref')
           if [ "$LIVE_BASE" != "$BASE_REF" ]; then
             echo "::notice::PR #${PR_NUMBER} now targets ${LIVE_BASE}, not ${BASE_REF}; the next sweep retries"
             echo "stale=true" >> "$GITHUB_OUTPUT"

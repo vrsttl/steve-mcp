@@ -47,6 +47,19 @@ outputs:
 runs:
   using: composite
   steps:
+    # The scan runs from the trusted checkout (the workflow's own commit) and may need its
+    # dependencies, for example TypeScript to parse the candidate's sources. Lifecycle scripts stay off.
+    - if: inputs.scan != ''
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - if: inputs.scan != ''
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+    - name: Install the scan's dependencies (trusted commit)
+      if: inputs.scan != ''
+      shell: bash
+      run: pnpm install --frozen-lockfile --ignore-scripts
+
     - name: Validate and push the candidate
       id: publish
       shell: bash

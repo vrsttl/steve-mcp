@@ -311,7 +311,7 @@ describe('review-loop.yml', () => {
 
   it('refunds the cycle when the head or the base moved before Claude started', () => {
     const conflict = w.jobs['conflict-fix'].steps?.find((x) => x.name === 'Record the starting commit')
-    expect(conflict?.run).toContain('LIVE_BASE')
+    expect(conflict?.run).toContain('read -r REMOTE LIVE_BASE < <(gh api')
     for (const name of ['review-fix', 'conflict-fix']) {
       const rec = w.jobs[name].steps?.find((x) => x.name === 'Record the starting commit')
       expect(rec?.run, name).toContain('labels/${REFUND_LABEL}')

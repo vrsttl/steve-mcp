@@ -19,4 +19,3 @@ export function scanSources(files: readonly SourceFile[]): Violation[]
 /** Tool names or titles that read as role or permission management. */
 export function scanToolNames(tools: readonly { name: string; title: string }[]): string[]
 export function main(argv: string[], io: { listTs(dir: string): SourceFile[]; stdout(line: string): void; stderr(line: string): void }): 0 | 1
-export function stripComments(text: string): string

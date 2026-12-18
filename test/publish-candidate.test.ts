@@ -115,6 +115,12 @@ describe('publish-candidate', () => {
     expect(r.out).toMatch(/did not finish bundling/)
   })
 
+  it("installs the trusted commit's dependencies, without lifecycle scripts, only when a scan is set", () => {
+    const install = action.runs.steps.find((s) => s.name === "Install the scan's dependencies (trusted commit)")
+    expect(install?.run).toBe('pnpm install --frozen-lockfile --ignore-scripts')
+    expect((install as { if?: string } | undefined)?.if).toBe("inputs.scan != ''")
+  })
+
   it('refuses a base.sha that differs from the authoring job output', () => {
     const t = setup()
     commit(t, 'b.txt', 'b\n')

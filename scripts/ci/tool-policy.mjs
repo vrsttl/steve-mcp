@@ -6,6 +6,7 @@
 // Used by the rubric gate, by test/tool-exclusions.test.ts, and from the trusted commit after
 // every automated tool build:  node scripts/ci/tool-policy.mjs src
 import { readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -14,7 +15,7 @@ export const ALLOWED_ORDER_WRITES = ['POST /order/{orderNumber}', 'POST /order/{
 const AUTH = 'role and permission management (/auth) is never built as a tool'
 const ORDER_IN_PLACE =
   'changes an existing order in place; orders are immutable, a change is cancel, verify, then create a new order with the next suffix and orderNotes'
-const DYNAMIC = 'the path must be a plain string literal (no escapes, no interpolation) so the exclusion scan can check it'
+const DYNAMIC = 'the path must be a string literal so the exclusion scan can check it'
 const READS = new Set(['GET', 'HEAD'])
 
 export function exclusionReason(operation) {
@@ -29,176 +30,64 @@ export function exclusionReason(operation) {
   return null
 }
 
-// Dot calls (`api.POST(`, `api.POST (`) and bracket calls (`api['POST'](`, `` api[`POST`]( ``,
-// `api?.['POST'](`, `api /* x */ ['POST'](`). A method taken without a call right after it
-// (`const write = api.PATCH`) is reported as indirect. A bracket counts as access unless what
-// precedes it makes it an array literal (an operator, an opening bracket, a keyword such as
-// `return`), so the scan fails closed on anything unusual.
-const METHODS = 'GET|HEAD|POST|PUT|PATCH|DELETE'
-const DOT = new RegExp(`\\.\\s*(${METHODS})\\b(?:\\s*\\(\\s*([^,)]*))?`, 'g')
-const BRACKET = new RegExp(`\\[\\s*(['"\`])(${METHODS})\\1\\s*\\](?:\\s*\\(\\s*([^,)]*))?`, 'g')
-const LITERAL_AFTER_TOKEN = /(?:=>|[=(,[:;{?!&|+\-*%<>~^])$/
-const LITERAL_AFTER_KEYWORD = /(?:^|[^\w$])(?:return|typeof|case|yield|await|void|in|of|throw|else|do|delete|new|instanceof)$/
-
-function isArrayLiteral(text, index) {
-  const before = text.slice(0, index).trimEnd()
-  return before === '' || LITERAL_AFTER_TOKEN.test(before) || LITERAL_AFTER_KEYWORD.test(before)
-}
-
-// Comments blanked to spaces (newlines kept, so indexes still line up), so `api./* x */POST(` or
-// `api[// x\n'POST'](` cannot hide a call. Strings, template literals (with nested `${}`) and
-// regular expression literals are kept as written, comment markers inside them included.
-const REGEX_AFTER = /(?:^|[=(,[:;{}?!&|+\-*%<>~^]|=>|(?:^|[^\w$])(?:return|typeof|case|yield|await|void|in|of|throw|else|do|delete|new|instanceof))$/
-
-// `if (x) /re/`: a `)` closing the head of if/while/for/with is followed by a statement, so a `/`
-// right after it starts a regex; after any other `)` it is division.
-// A member named like a keyword (`obj. if(x)`, `o?.while(x)`) is a call, not a control head.
-const CONTROL_HEAD = /(?:^|[^\w$])(if|while|for\s+await|for|with)$/
-
-// `1.` is a number, not member access, so `1.\nif (x)` keeps its control head.
-const DECIMAL_END = /(?:^|[^\w$.])\d+\.$/
-
-function isControlHead(before) {
-  const m = CONTROL_HEAD.exec(before)
-  if (m === null) return false
-  const prefix = before.slice(0, before.length - m[1].length).trimEnd()
-  return !prefix.endsWith('.') || DECIMAL_END.test(prefix)
-}
-
-export function stripComments(text) {
-  let out = ''
-  let i = 0
-  const parens = [] // per open `(`: whether it opens a control-statement head
-  let controlCloseAt = -1 // index in `out` of the last `)` that closed a control head
-  const braces = [] // one entry per open `${`: the code brace depth to return to the template at
-  let depth = 0
-  const blank = (s) => s.replace(/[^\n]/g, ' ')
-  const skipQuoted = (quote) => {
-    let j = i + 1
-    while (j < text.length && text[j] !== quote && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1
-    return Math.min(j + 1, text.length)
-  }
-  const skipTemplate = (from) => {
-    // from: index just after the opening backtick or the closing `}` of a `${}`
-    let j = from
-    while (j < text.length) {
-      if (text[j] === '\\') j += 2
-      else if (text[j] === '`') return { end: j + 1, open: false }
-      else if (text[j] === '$' && text[j + 1] === '{') return { end: j + 2, open: true }
-      else j += 1
-    }
-    return { end: text.length, open: false }
-  }
-  const template = (from) => {
-    const t = skipTemplate(from)
-    out += text.slice(i, t.end)
-    i = t.end
-    if (t.open) {
-      braces.push(depth)
-      depth += 1
-    }
-  }
-  const regexCanStart = () => {
-    const before = out.trimEnd()
-    return REGEX_AFTER.test(before) || before.length - 1 === controlCloseAt
-  }
-  while (i < text.length) {
-    const c = text[i]
-    const next = text[i + 1]
-    if (c === '/' && next === '/') {
-      const end = text.indexOf('\n', i)
-      const stop = end === -1 ? text.length : end
-      out += blank(text.slice(i, stop))
-      i = stop
-    } else if (c === '/' && next === '*') {
-      const end = text.indexOf('*/', i + 2)
-      const stop = end === -1 ? text.length : end + 2
-      out += blank(text.slice(i, stop))
-      i = stop
-    } else if (c === "'" || c === '"') {
-      const end = skipQuoted(c)
-      out += text.slice(i, end)
-      i = end
-    } else if (c === '`') {
-      template(i + 1)
-    } else if (c === '/' && regexCanStart()) {
-      let j = i + 1
-      let inClass = false
-      while (j < text.length && text[j] !== '\n') {
-        if (text[j] === '\\') j += 2
-        else if (text[j] === '[') { inClass = true; j += 1 }
-        else if (text[j] === ']') { inClass = false; j += 1 }
-        else if (text[j] === '/' && !inClass) { j += 1; break }
-        else j += 1
-      }
-      out += text.slice(i, j)
-      i = j
-    } else if (c === '(') {
-      parens.push(isControlHead(out.trimEnd()))
-      out += c
-      i += 1
-    } else if (c === ')') {
-      if (parens.pop()) controlCloseAt = out.length
-      out += c
-      i += 1
-    } else if (c === '{') {
-      depth += 1
-      out += c
-      i += 1
-    } else if (c === '}') {
-      depth -= 1
-      if (braces.length > 0 && braces[braces.length - 1] === depth) {
-        braces.pop()
-        out += c
-        i += 1
-        template(i)
-      } else {
-        out += c
-        i += 1
-      }
-    } else {
-      out += c
-      i += 1
-    }
-  }
-  return out
-}
-
-function methodUses(source) {
-  const text = stripComments(source)
-  const uses = []
-  for (const m of text.matchAll(DOT)) uses.push({ index: m.index, method: m[1], arg: m[2] })
-  for (const m of text.matchAll(BRACKET)) {
-    if (!isArrayLiteral(text, m.index)) uses.push({ index: m.index, method: m[2], arg: m[3] })
-  }
-  return uses.sort((x, y) => x.index - y.index)
-}
-
+// The scan reads the TypeScript syntax tree, so comments, strings, template literals and regular
+// expressions can neither hide a call nor fake one, and a path literal is classified by its
+// runtime value (escapes decoded). A Steve method (GET, HEAD, POST, PUT, PATCH, DELETE) taken as
+// a member (`api.POST`, `api?.['POST']`) must be called right there with a literal path:
+// anything else (`const write = api.PATCH`, `(api.POST)(...)`) is reported as indirect, and a
+// non-literal path as dynamic. TypeScript is loaded lazily, so the rubric gate can import
+// exclusionReason from a lone copy of this file.
+const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const INDIRECT = 'a Steve method must be called directly with a literal path so the exclusion scan can check it'
 
-function literalPath(arg) {
-  // No escapes: `'/\\x61uth'` is `/auth` at runtime, so its raw text must not be classified.
-  if (arg.includes('\\')) return null
-  const match = /^(['"])([^'"]*)\1$/.exec(arg.trim()) ?? /^`([^`$]*)`$/.exec(arg.trim())
-  if (!match) return null
-  return match.length === 3 ? match[2] : match[1]
+function memberMethod(ts, node) {
+  if (ts.isPropertyAccessExpression(node) && METHODS.has(node.name.text)) return node.name.text
+  if (
+    ts.isElementAccessExpression(node) &&
+    (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) &&
+    METHODS.has(node.argumentExpression.text)
+  ) {
+    return node.argumentExpression.text
+  }
+  return null
+}
+
+function methodUses(ts, file) {
+  const source = ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const uses = []
+  const visit = (node) => {
+    const method = memberMethod(ts, node)
+    if (method) {
+      const call = node.parent
+      if (ts.isCallExpression(call) && call.expression === node) {
+        const arg = call.arguments[0]
+        const literal = arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))
+        uses.push({ method, path: literal ? arg.text : null })
+      } else {
+        uses.push({ method, indirect: true })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return uses
 }
 
 export function scanSources(files) {
+  const ts = createRequire(import.meta.url)('typescript')
   const violations = []
   for (const file of files) {
-    for (const { method, arg } of methodUses(file.text)) {
-      if (arg === undefined) {
-        violations.push({ path: file.path, call: `${method} <indirect>`, reason: INDIRECT })
+    for (const use of methodUses(ts, file)) {
+      if (use.indirect) {
+        violations.push({ path: file.path, call: `${use.method} <indirect>`, reason: INDIRECT })
         continue
       }
-      const path = literalPath(arg)
-      if (path === null) {
-        violations.push({ path: file.path, call: `${method} <dynamic>`, reason: DYNAMIC })
+      if (use.path === null) {
+        violations.push({ path: file.path, call: `${use.method} <dynamic>`, reason: DYNAMIC })
         continue
       }
-      const reason = exclusionReason(`${method} ${path}`)
-      if (reason) violations.push({ path: file.path, call: `${method} ${path}`, reason })
+      const reason = exclusionReason(`${use.method} ${use.path}`)
+      if (reason) violations.push({ path: file.path, call: `${use.method} ${use.path}`, reason })
     }
   }
   return violations
