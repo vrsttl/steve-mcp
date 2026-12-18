@@ -133,6 +133,23 @@ describe('scanSources against comments inside the call', () => {
   })
 })
 
+describe('scanSources against regular expressions that contain comment markers', () => {
+  it('reads a regex after a control statement or an assignment as a regex, not a comment', () => {
+    const text = [
+      "if (ready) /[/*]/.test(value); api.POST('/auth/a')",
+      "while (x) /[/*]/.exec(v); for await (const y of z) /[/*]/.test(y); api.POST('/auth/b')",
+      "const r = /[/*]/; api.POST('/auth/c')",
+      "const q = f(a) / b /* note */; api.POST('/auth/d')",
+    ].join('\n')
+    expect(scanSources([{ path: 'src/tools/r.ts', text }]).map((v) => v.call)).toEqual([
+      'POST /auth/a',
+      'POST /auth/b',
+      'POST /auth/c',
+      'POST /auth/d',
+    ])
+  })
+})
+
 describe('stripComments at the end of the file', () => {
   it('blanks an unterminated comment and keeps an unterminated template, without throwing', () => {
     expect(stripComments('a // b')).toBe('a     ')
