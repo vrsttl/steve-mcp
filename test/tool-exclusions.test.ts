@@ -104,6 +104,44 @@ describe('scanSources against optional chaining and comments', () => {
   })
 })
 
+describe('scanSources against comments inside the call', () => {
+  it('sees a method with a comment inside the member access or the argument list', () => {
+    const text = [
+      "await api./* c */POST('/auth/role', {})",
+      "await api[/* c */'POST']('/auth/role', {})",
+      "await api.// c\n  DELETE('/auth/role/{roleCode}', {})",
+      "await api.PATCH(/* c */ '/order/{orderNumber}', {})",
+    ].join('\n')
+    expect(scanSources([{ path: 'src/tools/c.ts', text }]).map((v) => v.call)).toEqual([
+      'POST /auth/role',
+      'POST /auth/role',
+      'DELETE /auth/role/{roleCode}',
+      'PATCH /order/{orderNumber}',
+    ])
+  })
+
+  it('keeps comment markers inside strings, templates and regular expressions as they are', () => {
+    const text = [
+      "const u = 'http://x/*'",
+      'const t = `a ${"//"} b`',
+      'const r = /\/\*[\/]/g',
+      "await api.GET('/delivery', {})",
+      '// await api.PATCH(x)',
+      '/* await api.DELETE(y) */',
+    ].join('\n')
+    expect(scanSources([{ path: 'src/tools/s.ts', text }])).toEqual([])
+  })
+})
+
+describe('scanSources against escaped paths', () => {
+  it('rejects a path literal with an escape sequence instead of classifying its raw text', () => {
+    const text = "await api.POST('/\\x61uth/role', {})\nawait api.GET(`/\\u0061uth`, {})"
+    const found = scanSources([{ path: 'src/tools/e.ts', text }])
+    expect(found.map((v) => v.call)).toEqual(['POST <dynamic>', 'GET <dynamic>'])
+    expect(found[0].reason).toMatch(/no escapes/)
+  })
+})
+
 describe('scanSources against plain data', () => {
   it('does not read an array of method names as a Steve call', () => {
     const text =
