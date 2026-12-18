@@ -134,7 +134,7 @@ jobs:
       actions: read
       id-token: write
     outputs:
-      ran: ${{ steps.recheck.outputs.work }}
+      ran: ${{ steps.recheck.outputs.work == 'true' && steps.before.outputs.stale != 'true' }}
       pr: ${{ env.LOOP_PR }}
       kind: review
       cycle: ${{ env.LOOP_CYCLE }}
@@ -176,9 +176,14 @@ jobs:
           set -euo pipefail
           REMOTE=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')
           LOCAL=$(git rev-parse HEAD)
-          if ! [[ "$REMOTE" =~ ^[0-9a-f]{40}$ ]] || [ "$REMOTE" != "$LOCAL" ]; then
-            echo "::error::PR head ${REMOTE:-unknown} is not the checked-out ${LOCAL}; stopping"
+          if ! [[ "$REMOTE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not read the PR head; stopping"
             exit 1
+          fi
+          if [ "$REMOTE" != "$LOCAL" ]; then
+            echo "::notice::PR head moved to ${REMOTE} after checkout; the next event retries from there"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "sha=${LOCAL}" >> "$GITHUB_OUTPUT"
 
@@ -227,8 +232,8 @@ jobs:
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/candidate"
-          bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
           bash _loop/.github/scripts/stage-out.sh /tmp/loop-out "${OUT}/out"
+          bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.before.outputs.sha != ''
@@ -417,8 +422,8 @@ jobs:
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/candidate"
-          bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
           bash _loop/.github/scripts/stage-out.sh /tmp/loop-out "${OUT}/out"
+          bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.before.outputs.sha != ''
@@ -587,7 +592,7 @@ jobs:
     env:
       BASE_REF: ${{ needs.dispatch-guard.outputs.base_ref }}
     outputs:
-      ran: ${{ steps.recheck.outputs.work }}
+      ran: ${{ steps.recheck.outputs.work == 'true' && steps.before.outputs.stale != 'true' }}
       pr: ${{ inputs.pr }}
       kind: conflict
       cycle: ${{ needs.dispatch-guard.outputs.cycle }}
@@ -628,9 +633,14 @@ jobs:
           set -euo pipefail
           REMOTE=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')
           LOCAL=$(git rev-parse HEAD)
-          if ! [[ "$REMOTE" =~ ^[0-9a-f]{40}$ ]] || [ "$REMOTE" != "$LOCAL" ]; then
-            echo "::error::PR head ${REMOTE:-unknown} is not the checked-out ${LOCAL}; stopping"
+          if ! [[ "$REMOTE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not read the PR head; stopping"
             exit 1
+          fi
+          if [ "$REMOTE" != "$LOCAL" ]; then
+            echo "::notice::PR head moved to ${REMOTE} after checkout; the next event retries from there"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if ! [[ "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::Unexpected base branch ${BASE_REF}"
@@ -671,8 +681,8 @@ jobs:
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/candidate"
-          bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
           bash _loop/.github/scripts/stage-out.sh /tmp/loop-out "${OUT}/out"
+          bash _loop/.github/scripts/bundle-candidate.sh "$BEFORE" "$OUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.before.outputs.sha != ''
@@ -716,16 +726,37 @@ jobs:
           name: loop-candidate
           path: ${{ runner.temp }}/candidate
 
-      # Claude failed: publish nothing (a lone RED commit must not land); the failure path below
-      # comments or escalates.
+      # Claude asked for a human: publish nothing (a lone RED commit must not land) and escalate
+      # with Claude's own reason, whether Claude ended cleanly or not.
+      - name: Escalate when Claude asked for a human
+        id: asked
+        env:
+          GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ASK="${RUNNER_TEMP}/candidate/out/escalate.md"
+          if [ ! -s "$ASK" ]; then
+            echo "asked=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "asked=true" >> "$GITHUB_OUTPUT"
+          OK=$(GITHUB_OUTPUT='' GH_TOKEN="$READ_TOKEN" bash .github/scripts/loop-eligible.sh "$PR" | sed -n 's/^output: ok=//p')
+          if [ "$OK" != "true" ]; then exit 0; fi
+          head -n 1 "$ASK" > "${RUNNER_TEMP}/reason"
+          REASON=$(bash .github/scripts/clean-text.sh "${RUNNER_TEMP}/reason" 300 | tr -d '\r`' | tr -s '[:space:]' ' ')
+          bash .github/scripts/loop-guard.sh "$PR" --escalate "Claude asked for a human: ${REASON:-no reason given} (${RUN_URL})"
+
+      # Claude failed: publish nothing; the failure path below comments or escalates.
       - name: Stop when Claude failed
-        if: env.CLAUDE != 'success'
+        if: steps.asked.outputs.asked == 'false' && env.CLAUDE != 'success'
         run: |
           echo "::error::Claude ended with '${CLAUDE}'; nothing is published"
           exit 1
 
       - name: Check the PR is still open and not stopped (before pushing)
         id: eligible
+        if: steps.asked.outputs.asked == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/loop-eligible.sh "$PR"

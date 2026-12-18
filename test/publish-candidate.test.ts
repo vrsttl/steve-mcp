@@ -40,7 +40,7 @@ function setup() {
   git(publisher, 'config', `url.${remote}.insteadOf`, 'https://x-access-token:T@github.com/o/r.git')
   // A hook that would leak: it must never run.
   mkdirSync(join(publisher, '.git', 'hooks'), { recursive: true })
-  writeFileSync(join(publisher, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch ${join(dir, 'hook-ran')}\n`)
+  writeFileSync(join(publisher, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch '${join(dir, 'hook-ran')}'\n`)
   chmodSync(join(publisher, '.git', 'hooks', 'pre-push'), 0o755)
   return { dir, remote, author, publisher, base }
 }

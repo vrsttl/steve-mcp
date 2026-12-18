@@ -12,6 +12,7 @@ import { parse } from 'yaml'
 
 interface Step {
   name?: string
+  if?: string
   uses?: string
   run?: string
   with?: Record<string, unknown>
@@ -209,6 +210,14 @@ describe('client-bump.yml', () => {
     }
   })
 
+  it('builds only after a successful judgment, resumes PRs for pushed tool branches, and stops on a raced bump branch', () => {
+    for (const name of ['build', 'build-publish']) expect(w.jobs[name].if, name).toMatch(/needs\.judge\.result == 'success'/)
+    expect(step(w.jobs['build-publish'], 'Open the PR (trusted commit)').if).toBe(
+      "steps.push.outputs.pushed == 'true' || steps.existing.outputs.found == 'true'",
+    )
+    expect(step(w.jobs['bump-publish'], 'Resolve the bump head').run).toContain('if [ "$STALE" = "true" ]; then')
+  })
+
   it('queues real runs and keeps dry runs in their own group', () => {
     const c = (w as unknown as { concurrency: { group: string; queue: string } }).concurrency
     expect(c.group).toContain("format('client-bump-dry-{0}', github.run_id)")
@@ -256,6 +265,24 @@ describe('review-loop.yml', () => {
     ].map((n) => names.indexOf(n))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+
+  it("publishes nothing when Claude asks for a human, and escalates with Claude's reason", () => {
+    const steps = w.jobs.publish.steps ?? []
+    const asked = steps.find((x) => x.name === 'Escalate when Claude asked for a human')
+    expect(asked?.if).toBeUndefined()
+    expect(asked?.run).toContain('--escalate "Claude asked for a human: ')
+    expect(steps.find((x) => x.name === 'Check the PR is still open and not stopped (before pushing)')?.if).toBe(
+      "steps.asked.outputs.asked == 'false'",
+    )
+  })
+
+  it('treats a PR head that moved before Claude started as a race, not a failure', () => {
+    for (const name of ['review-fix', 'conflict-fix']) {
+      const job = w.jobs[name] as unknown as { outputs: Record<string, string>; steps: { name?: string; run?: string }[] }
+      expect(job.outputs.ran, name).toContain("steps.before.outputs.stale != 'true'")
+      expect(job.steps.find((x) => x.name === 'Record the starting commit')?.run, name).toContain('stale=true')
+    }
   })
 
   it('cleans Claude text before it is uploaded', () => {

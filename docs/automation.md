@@ -29,7 +29,7 @@ No tool for role or permission management (`/auth`), and no tool that changes an
 | Secret | Used by |
 |---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` | every Claude step |
-| `STEVE_CI_BOT_PAT` | never passed to Claude. Used by the trusted publisher and guard jobs (bot pushes, PR creation, replies, labels, the CodeRabbit re-trigger) and, inside a review-loop Claude job, only by the thread re-check that finishes before Claude starts, so CI and CodeRabbit run on bot PRs |
+| `STEVE_CI_BOT_PAT` | never passed to Claude. Used by the trusted publisher and guard jobs (bot pushes, PR creation, replies, labels, the CodeRabbit re-trigger) and, inside a review-loop Claude job, only by the review, CI and conflict re-checks that finish before Claude starts, so CI and CodeRabbit run on bot PRs |
 | `STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE` | Claude runs and the round trip (sandbox only) |
 
 ## Manual runs
