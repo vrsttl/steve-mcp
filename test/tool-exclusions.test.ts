@@ -140,6 +140,7 @@ describe('scanSources against regular expressions that contain comment markers',
       "while (x) /[/*]/.exec(v); for await (const y of z) /[/*]/.test(y); api.POST('/auth/b')",
       "const r = /[/*]/; api.POST('/auth/c')",
       "const q = f(a) / b /* note */; api.POST('/auth/d')",
+      "const k = obj. if(ready) / divisor /* api.POST('/auth/hidden') */; const m = o?.while(x) / 2 // api.PATCH(y)",
     ].join('\n')
     expect(scanSources([{ path: 'src/tools/r.ts', text }]).map((v) => v.call)).toEqual([
       'POST /auth/a',
