@@ -1,0 +1,133 @@
+/**
+ * The trusted publisher (.github/actions/publish-candidate) run for real against throwaway git
+ * repositories: it pushes a bundle that extends the expected base, and refuses a wrong base, a
+ * non-descendant, a .github change and a failing scan. Hooks never run.
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+
+const root = join(import.meta.dirname, '..')
+const action = parse(readFileSync(join(root, '.github', 'actions', 'publish-candidate', 'action.yml'), 'utf8')) as {
+  runs: { steps: { run: string }[] }
+}
+const script = action.runs.steps[0].run
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'init.defaultBranch=main', ...args], {
+    cwd,
+    encoding: 'utf8',
+  }).trim()
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'publish-'))
+  const remote = join(dir, 'remote.git')
+  git(dir, 'init', '--bare', remote)
+  const author = join(dir, 'author')
+  git(dir, 'clone', '--quiet', remote, author)
+  writeFileSync(join(author, 'a.txt'), 'a\n')
+  git(author, 'add', '.')
+  git(author, 'commit', '--quiet', '-m', 'base')
+  git(author, 'push', '--quiet', 'origin', 'HEAD:main')
+  const base = git(author, 'rev-parse', 'HEAD')
+  const publisher = join(dir, 'publisher')
+  git(dir, 'clone', '--quiet', remote, publisher)
+  // The action pushes to https://.../${GITHUB_REPOSITORY}.git; rewrite that URL to the bare repo.
+  git(publisher, 'config', `url.${remote}.insteadOf`, 'https://x-access-token:T@github.com/o/r.git')
+  // A hook that would leak: it must never run.
+  mkdirSync(join(publisher, '.git', 'hooks'), { recursive: true })
+  writeFileSync(join(publisher, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch ${join(dir, 'hook-ran')}\n`)
+  chmodSync(join(publisher, '.git', 'hooks', 'pre-push'), 0o755)
+  return { dir, remote, author, publisher, base }
+}
+
+function bundle(t: ReturnType<typeof setup>, from: string) {
+  const out = join(t.dir, `bundle-${Math.random().toString(36).slice(2)}`)
+  mkdirSync(out)
+  writeFileSync(join(out, 'base.sha'), `${from}\n`)
+  if (git(t.author, 'rev-parse', 'HEAD') !== from) git(t.author, 'bundle', 'create', '--quiet', join(out, 'candidate.bundle'), `${from}..HEAD`)
+  return out
+}
+
+function publish(t: ReturnType<typeof setup>, out: string, expected: string, extra: Record<string, string> = {}) {
+  const output = join(t.dir, `out-${Math.random().toString(36).slice(2)}`)
+  writeFileSync(output, '')
+  const r = spawnSync('bash', ['-c', script], {
+    cwd: t.publisher,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      HOME: t.dir,
+      GITHUB_OUTPUT: output,
+      GITHUB_REPOSITORY: 'o/r',
+      RUNNER_TEMP: t.dir,
+      BUNDLE_DIR: out,
+      EXPECTED_BASE: expected,
+      BRANCH: 'spec/v1',
+      COMPARE_REF: 'main',
+      SCAN: '',
+      SCAN_SUBDIR: '',
+      TOKEN: 'T',
+      ...extra,
+    },
+  })
+  return { status: r.status, out: r.stdout + r.stderr, outputs: readFileSync(output, 'utf8') }
+}
+
+function commit(t: ReturnType<typeof setup>, path: string, text: string) {
+  mkdirSync(join(t.author, path, '..'), { recursive: true })
+  writeFileSync(join(t.author, path), text)
+  git(t.author, 'add', '.')
+  git(t.author, 'commit', '--quiet', '-m', `change ${path}`)
+}
+
+describe('publish-candidate', () => {
+  it('pushes a bundle that extends the expected base, without running hooks', () => {
+    const t = setup()
+    commit(t, 'b.txt', 'b\n')
+    const r = publish(t, bundle(t, t.base), t.base)
+    expect(r.status, r.out).toBe(0)
+    expect(r.outputs).toContain('pushed=true')
+    expect(git(t.remote, 'rev-parse', 'spec/v1')).toBe(git(t.author, 'rev-parse', 'HEAD'))
+    expect(spawnSync('test', ['-e', join(t.dir, 'hook-ran')]).status).toBe(1)
+  })
+
+  it('reports nothing to push when there are no new commits', () => {
+    const t = setup()
+    const r = publish(t, bundle(t, t.base), t.base)
+    expect(r.status).toBe(0)
+    expect(r.outputs).toContain('pushed=false')
+  })
+
+  it('refuses a base.sha that differs from the authoring job output', () => {
+    const t = setup()
+    commit(t, 'b.txt', 'b\n')
+    const r = publish(t, bundle(t, t.base), 'f'.repeat(40))
+    expect(r.status).toBe(1)
+    expect(r.out).toMatch(/does not match the commit the authoring job started from/)
+  })
+
+  it('refuses a change under .github', () => {
+    const t = setup()
+    commit(t, '.github/workflows/x.yml', 'on: push\n')
+    const r = publish(t, bundle(t, t.base), t.base)
+    expect(r.status).toBe(1)
+    expect(r.out).toMatch(/changes \.github\//)
+    expect(() => git(t.remote, 'rev-parse', '--verify', '--quiet', 'spec/v1')).toThrow()
+  })
+
+  it('runs the trusted scan on the candidate tree and refuses when it fails', () => {
+    const t = setup()
+    commit(t, 'src/bad.ts', 'x\n')
+    const scan = join(t.dir, 'scan.sh')
+    writeFileSync(scan, '#!/bin/sh\nif [ -f "$1/bad.ts" ]; then echo "excluded endpoint"; exit 1; fi\n')
+    chmodSync(scan, 0o755)
+    const r = publish(t, bundle(t, t.base), t.base, { SCAN: scan, SCAN_SUBDIR: 'src' })
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('excluded endpoint')
+  })
+})

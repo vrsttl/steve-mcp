@@ -10,11 +10,12 @@ export const HEAD = 'a'.repeat(40)
 
 function prView(branch: string, labels: string[]): GhRule {
   return {
-    match: '^pr view 7 --json state,headRefName,headRefOid,isCrossRepository,labels$',
+    match: '^pr view 7 --json state,headRefName,headRefOid,baseRefName,isCrossRepository,labels$',
     stdout: JSON.stringify({
       state: 'OPEN',
       headRefName: branch,
       headRefOid: HEAD,
+      baseRefName: 'main',
       isCrossRepository: false,
       labels: labels.map((name) => ({ name })),
     }),

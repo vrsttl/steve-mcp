@@ -14,7 +14,8 @@
 #
 # Env: GH_REPO (owner/repo), GH_TOKEN, LOOP_LABEL, LOOP_BRANCH_RE (all required),
 #      DRY_RUN=1 (print mutations instead of running them).
-# Outputs (to $GITHUB_OUTPUT when set, always echoed): is_loop, skip, reason, head_ref, head_sha, cycle.
+# Outputs (to $GITHUB_OUTPUT when set, always echoed): is_loop, skip, reason, head_ref, head_sha, base_ref,
+# cycle.
 set -euo pipefail
 
 TOTAL_CAP=9
@@ -68,15 +69,17 @@ mutate() {
   fi
 }
 
-PR_JSON=$(gh pr view "$PR" --json state,headRefName,headRefOid,isCrossRepository,labels)
+PR_JSON=$(gh pr view "$PR" --json state,headRefName,headRefOid,baseRefName,isCrossRepository,labels)
 STATE=$(jq -r '.state' <<<"$PR_JSON")
 HEAD_REF=$(jq -r '.headRefName' <<<"$PR_JSON")
 HEAD_SHA=$(jq -r '.headRefOid' <<<"$PR_JSON")
+BASE_REF=$(jq -r '.baseRefName' <<<"$PR_JSON")
 CROSS=$(jq -r '.isCrossRepository' <<<"$PR_JSON")
 LABELS=$(jq -r '.labels[].name' <<<"$PR_JSON")
 
 emit head_ref "$HEAD_REF"
 emit head_sha "$HEAD_SHA"
+emit base_ref "$BASE_REF"
 
 has_label() {
   grep -qxF "$1" <<<"$LABELS"

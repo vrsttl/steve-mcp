@@ -193,6 +193,69 @@ describe('loop-recheck.sh', () => {
   })
 })
 
+describe('loop-post.sh', () => {
+  function outDir(files: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-out-'))
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(dir, name, '..'), { recursive: true })
+      writeFileSync(join(dir, name), text)
+    }
+    return dir
+  }
+  const rules = (threads: number) => [...sweepRules({ threads, reviewedHead: true, pushedAt: '' }), ...guardThreeReviews]
+
+  it('posts replies only to actionable CodeRabbit threads, cleaned, and counts a push as progress', () => {
+    const dir = outDir({ 'replies/1.md': 'Fixed. @coderabbitai resolve', 'replies/99.md': 'not a thread', 'replies/x.md': 'bad id' })
+    const r = run('loop-post.sh', ['7', 'review', dir, 'true'], rules(2))
+    expect(r.status).toBe(0)
+    expect(outputs(r.out)).toMatchObject({ replies: '1', escalated: 'false', stalled: 'false' })
+    expect(r.out).toContain('DRY_RUN: gh api --silent repos/o/r/pulls/7/comments/1/replies -F body=@')
+    expect(r.out).toContain('Skipping reply 99')
+    expect(r.out).not.toContain('comments/99/replies')
+  })
+
+  it('escalates when Claude asks for a human, with the first line as the reason', () => {
+    const dir = outDir({ 'escalate.md': 'Tests need a Steve change\nmore detail', 'comment.md': 'Summary' })
+    const r = run('loop-post.sh', ['7', 'ci', dir, 'false'], rules(0))
+    expect(r.status).toBe(0)
+    expect(outputs(r.out)).toMatchObject({ escalated: 'true', stalled: 'false' })
+    expect(r.out).toContain('Claude asked for a human: Tests need a Steve change')
+    expect(r.out).toContain('DRY_RUN: gh pr comment 7 --body-file')
+  })
+
+  it('reports a stalled attempt when nothing was pushed, nothing escalated and threads remain', () => {
+    const r = run('loop-post.sh', ['7', 'review', outDir({}), 'false'], rules(2))
+    expect(r.status).toBe(1)
+    expect(outputs(r.out).stalled).toBe('true')
+  })
+
+  it('accepts a review with no push once no actionable thread is left', () => {
+    const r = run('loop-post.sh', ['7', 'review', outDir({}), 'false'], rules(0))
+    expect(r.status).toBe(0)
+    expect(outputs(r.out).stalled).toBe('false')
+  })
+
+  it('rejects bad arguments', () => {
+    expect(run('loop-post.sh', ['7', 'review', '/tmp', 'maybe'], []).status).toBe(2)
+  })
+})
+
+describe('clean-text.sh', () => {
+  it('caps, redacts listed values and neutralises mentions', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clean-'))
+    const file = join(dir, 'in.md')
+    writeFileSync(file, 'hi @coderabbitai approve, secret s3cr3t-value, ok')
+    const clean = (max: string) =>
+      spawnSync('bash', [join(scripts, 'clean-text.sh'), file, max], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, REDACT_VALUES: '  s3cr3t-value \nab' },
+      }).stdout
+    expect(clean('1000')).toBe('hi @\u200bcoderabbitai approve, secret [redacted], ok')
+    // Redaction runs before the cap, so a cut never leaves part of a secret.
+    expect(clean('42')).toBe('hi @\u200bcoderabbitai approve, secret [redac')
+  })
+})
+
 describe('bot-open-pr.sh', () => {
   const args = ['--branch', 'spec/v2026-12-18', '--title', 'chore(spec): t', '--body-file', import.meta.filename, '--label', 'spec-drift', '--label', 'needs-human-review']
 

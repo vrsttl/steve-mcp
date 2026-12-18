@@ -1,0 +1,101 @@
+name: Publish candidate
+description: >-
+  Trusted publisher for bot commits. An authoring job (Claude, read-only token, no write
+  credential) uploads a git bundle of its new commits plus base.sha. This action, in a fresh job
+  that never runs candidate code, imports the bundle, checks that it only extends base.sha and
+  leaves .github/ alone, optionally runs a trusted read-only scan over the candidate tree, and
+  pushes it with the bot PAT as a fast-forward (hooks disabled). The caller checks out the
+  trusted commit first (fetch-depth 0, persist-credentials false).
+
+inputs:
+  bundle_dir:
+    description: Directory with candidate.bundle (optional when there is nothing to push) and base.sha.
+    required: true
+  expected_base:
+    description: The commit the authoring job started from (job output, not from the artifact); base.sha must equal it.
+    required: true
+  branch:
+    description: Branch to push to (created when missing, fast-forward only when present).
+    required: true
+  compare_ref:
+    description: Branch the .github check compares against (three-dot, so merges of it are fine).
+    required: false
+    default: main
+  scan:
+    description: Optional trusted command, run with the candidate tree (or scan_subdir inside it) as its last argument.
+    required: false
+    default: ''
+  scan_subdir:
+    description: Subdirectory of the candidate tree to pass to scan (for example src).
+    required: false
+    default: ''
+  token:
+    description: Bot PAT used only for the push.
+    required: true
+
+outputs:
+  pushed:
+    description: "'true' when new commits were pushed."
+    value: ${{ steps.publish.outputs.pushed }}
+  head:
+    description: The pushed head SHA (or base.sha when nothing was pushed).
+    value: ${{ steps.publish.outputs.head }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate and push the candidate
+      id: publish
+      shell: bash
+      env:
+        BUNDLE_DIR: ${{ inputs.bundle_dir }}
+        EXPECTED_BASE: ${{ inputs.expected_base }}
+        BRANCH: ${{ inputs.branch }}
+        COMPARE_REF: ${{ inputs.compare_ref }}
+        SCAN: ${{ inputs.scan }}
+        SCAN_SUBDIR: ${{ inputs.scan_subdir }}
+        TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        G=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+        BASE=$(tr -d '[:space:]' < "${BUNDLE_DIR}/base.sha" 2>/dev/null || true)
+        if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || [ "$BASE" != "$EXPECTED_BASE" ]; then
+          echo "::error::The candidate's base.sha does not match the commit the authoring job started from"
+          exit 1
+        fi
+        echo "head=${BASE}" >> "$GITHUB_OUTPUT"
+        if [ ! -s "${BUNDLE_DIR}/candidate.bundle" ]; then
+          echo "No new commits"
+          echo "pushed=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        "${G[@]}" fetch --quiet origin "$BASE" "refs/heads/${COMPARE_REF}:refs/remotes/origin/${COMPARE_REF}"
+        "${G[@]}" bundle verify --quiet "${BUNDLE_DIR}/candidate.bundle"
+        "${G[@]}" fetch --quiet "${BUNDLE_DIR}/candidate.bundle" "+HEAD:refs/candidate/head"
+        HEAD_SHA=$("${G[@]}" rev-parse refs/candidate/head)
+        if [ "$HEAD_SHA" = "$BASE" ]; then
+          echo "pushed=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if ! "${G[@]}" merge-base --is-ancestor "$BASE" "$HEAD_SHA"; then
+          echo "::error::The candidate does not extend ${BASE}"
+          exit 1
+        fi
+        CHANGED=$("${G[@]}" diff --name-only "origin/${COMPARE_REF}...${HEAD_SHA}" -- .github)
+        if [ -n "$CHANGED" ]; then
+          echo "::error::The candidate changes .github/ (${CHANGED//$'\n'/, }); a human must review it"
+          exit 1
+        fi
+        if [ -n "$SCAN" ]; then
+          TREE="${RUNNER_TEMP}/candidate-tree"
+          rm -rf "$TREE"
+          mkdir -p "$TREE"
+          "${G[@]}" archive "$HEAD_SHA" | tar -x -C "$TREE"
+          # shellcheck disable=SC2086  # SCAN is a trusted command line from the workflow
+          $SCAN "${TREE}${SCAN_SUBDIR:+/${SCAN_SUBDIR}}"
+        fi
+        "${G[@]}" -c credential.helper= push --quiet \
+          "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${HEAD_SHA}:refs/heads/${BRANCH}"
+        echo "Pushed ${HEAD_SHA} to ${BRANCH}"
+        echo "head=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+        echo "pushed=true" >> "$GITHUB_OUTPUT"

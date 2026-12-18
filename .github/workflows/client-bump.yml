@@ -5,13 +5,18 @@ name: Client bump
 #
 #   prepare (no AI)  resolve the versions, diff the client's pinned Steve spec between the previous
 #                    and the new tag with oasdiff, and list the added and changed endpoints
-#   bump (Claude)    bump the dependency on bump/steve-api-client-<v>, adapt the tools, PR
-#                    labelled client-bump
+#   bump (Claude)    bump the dependency on bump/steve-api-client-<v> and adapt the tools;
+#   bump-publish     trusted: validate, push, open the PR labelled client-bump
 #   judge (Claude)   score every added or changed endpoint against docs/tool-rubric.md;
 #                    scripts/ci/rubric-gate.mjs (trusted) forces the hard exclusions to NO
 #   decline          one issue with the reasoning for every NO, closed as not planned
-#   build (Claude)   one tool/<slug> PR per YES, built on the bump branch, with a sandbox round
-#                    trip and the rubric answers in the PR body
+#   build (Claude)   one tool/<slug> branch per YES, built on the bump branch, with a sandbox
+#                    round trip; build-publish (trusted) pushes it and opens the PR with the
+#                    rubric answers in the body
+#
+# Claude never holds a write credential: its jobs check out without persisted credentials and
+# upload a git bundle; the *-publish jobs (scripts from the triggering commit, never candidate
+# code) check it, run the exclusion scan on the committed tree and push with the bot PAT.
 #
 # Nothing here merges, approves, tags or publishes. Bot PRs then go through review-loop.yml.
 # Claude only ever sees the Steve SANDBOX credentials.
@@ -34,9 +39,12 @@ on:
 
 permissions: {}
 
+# Real runs queue one after another (every release gets its turn); dry runs never wait for
+# them and never block them.
 concurrency:
-  group: client-bump
+  group: ${{ (github.event_name == 'workflow_dispatch' && (inputs.dry_run || github.ref != 'refs/heads/main')) && format('client-bump-dry-{0}', github.run_id) || 'client-bump' }}
   cancel-in-progress: false
+  queue: max
 
 env:
   GH_REPO: ${{ github.repository }}
@@ -182,13 +190,15 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.skip == 'false'
     runs-on: ubuntu-latest
+    # Claude holds no write credential here; bump-publish pushes.
     permissions:
       contents: read
       pull-requests: read
       id-token: write
     outputs:
       branch: ${{ steps.branch.outputs.name }}
-      pr: ${{ steps.open.outputs.pr }}
+      exists: ${{ steps.branch.outputs.exists }}
+      claude: ${{ steps.claude.outcome }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
@@ -201,7 +211,7 @@ jobs:
           set -euo pipefail
           BRANCH="bump/steve-api-client-${VERSION}"
           if gh api "repos/${GH_REPO}/branches/${BRANCH}" --silent 2>/dev/null; then
-            echo "::notice::${BRANCH} exists already; the tool builds reuse it"
+            echo "::notice::${BRANCH} exists already; bump-publish only makes sure its PR is open"
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -211,8 +221,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.branch.outputs.exists == 'false'
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          # Claude cannot push: the trusted step below pushes with the bot PAT.
           persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -231,7 +241,6 @@ jobs:
 
       # The mechanical part runs in a trusted step; Claude only adapts the code afterwards.
       - name: Bump the dependency
-        id: bump
         if: steps.branch.outputs.exists == 'false'
         env:
           BRANCH: ${{ steps.branch.outputs.name }}
@@ -240,8 +249,12 @@ jobs:
           git config user.name "steve-mcp-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          echo "_trusted/" >> .git/info/exclude
-          pnpm add -D "${CLIENT_PACKAGE}@^${VERSION}"
+          pnpm add -D "${CLIENT_PACKAGE}@${VERSION}"
+          INSTALLED=$(node -p "require('./node_modules/${CLIENT_PACKAGE}/package.json').version")
+          if [ "$INSTALLED" != "$VERSION" ]; then
+            echo "::error::Installed ${CLIENT_PACKAGE} ${INSTALLED}, expected ${VERSION}"
+            exit 1
+          fi
           git add package.json pnpm-lock.yaml
           git commit -q -m "chore(deps): bump ${CLIENT_PACKAGE} to ${VERSION}"
 
@@ -265,74 +278,137 @@ jobs:
             1. `pnpm install --frozen-lockfile`, then `pnpm typecheck` and `pnpm test:coverage`, in the foreground.
             2. Make the existing tools match the new client and spec: types, renamed fields, changed limits (zod `.max()`/`.min()`, enums and formats must equal the spec), error and conflict codes. Do NOT add tools for new endpoints here; a separate judged step does that. Follow TDD: RED commit, then GREEN.
             3. Update README tool docs only where behaviour changed.
-            4. Finish with `pnpm typecheck`, `pnpm test:coverage` (100% thresholds) and `pnpm build` green, everything committed. Do not push.
-            5. Write a short markdown report of what you changed and anything a human must decide to `/tmp/claude-report.md` with the Write tool.
-
-      - name: Reject workflow changes
-        if: steps.branch.outputs.exists == 'false'
-        run: |
-          set -euo pipefail
-          if [ -n "$(git diff --name-only "origin/main...HEAD" -- .github)" ]; then
-            echo "::error::Claude changed .github/; refusing to push"
-            exit 1
-          fi
-
-      - name: Hard-exclusion scan (trusted commit)
-        if: steps.branch.outputs.exists == 'false'
-        run: |
-          set -euo pipefail
-          mkdir -p _trusted
-          git show "${GITHUB_SHA}:scripts/ci/tool-policy.mjs" > _trusted/tool-policy.mjs
-          node _trusted/tool-policy.mjs src
+            4. Finish with `pnpm typecheck`, `pnpm test:coverage` (100% thresholds) and `pnpm build` green, everything committed. The publish job pushes and opens the PR.
+            5. Write a short markdown report of what you changed and anything a human must decide to `/tmp/loop-out/report.md` with the Write tool.
 
       - name: Dry run summary
         if: steps.branch.outputs.exists == 'false' && env.DRY_RUN == 'true'
         run: |
-          git log --oneline origin/main..HEAD
-          git diff --stat origin/main...HEAD
+          git log --oneline "${GITHUB_SHA}..HEAD"
+          git diff --stat "${GITHUB_SHA}...HEAD"
           echo "::notice::Dry run: nothing pushed"
 
-      - name: Push the branch
-        if: steps.branch.outputs.exists == 'false' && env.DRY_RUN != 'true'
-        env:
-          PAT: ${{ secrets.STEVE_CI_BOT_PAT }}
-          BRANCH: ${{ steps.branch.outputs.name }}
+      - name: Bundle the commits and the report
+        if: always() && steps.branch.outputs.exists == 'false'
         run: |
           set -euo pipefail
+          OUT="${RUNNER_TEMP}/candidate"
+          git show "${GITHUB_SHA}:.github/scripts/bundle-candidate.sh" | bash -s -- "$GITHUB_SHA" "$OUT"
+          mkdir -p "${OUT}/out"
+          if [ -f /tmp/loop-out/report.md ]; then cp /tmp/loop-out/report.md "${OUT}/out/report.md"; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.branch.outputs.exists == 'false'
+        with:
+          name: bump-candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  bump-publish:
+    name: Push the bump and open its PR (trusted)
+    needs: [prepare, bump]
+    if: >-
+      !cancelled() && needs.bump.result == 'success' && needs.prepare.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      branch: ${{ env.BRANCH }}
+      head: ${{ steps.head.outputs.sha }}
+      pr: ${{ steps.open.outputs.pr }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      BRANCH: ${{ needs.bump.outputs.branch }}
+      EXISTS: ${{ needs.bump.outputs.exists }}
+      CLAUDE_OUTCOME: ${{ needs.bump.outputs.claude }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the bot PAT
+        env:
+          PAT: ${{ secrets.STEVE_CI_BOT_PAT }}
+        run: |
           if [ -z "$PAT" ]; then
             echo "::error::The STEVE_CI_BOT_PAT repository secret is not set; a PR opened with GITHUB_TOKEN would not run CI."
             exit 1
           fi
-          git push "https://x-access-token:${PAT}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${BRANCH}"
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.EXISTS == 'false'
+        with:
+          name: bump-candidate
+          path: ${{ runner.temp }}/candidate
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.candidates != '0'
+        with:
+          name: client-diff
+          path: ${{ runner.temp }}/client-diff
+
+      - name: Validate and push
+        id: push
+        if: env.EXISTS == 'false'
+        uses: ./.github/actions/publish-candidate
+        with:
+          bundle_dir: ${{ runner.temp }}/candidate
+          expected_base: ${{ github.sha }}
+          branch: ${{ env.BRANCH }}
+          scan: node scripts/ci/tool-policy.mjs
+          scan_subdir: src
+          token: ${{ secrets.STEVE_CI_BOT_PAT }}
+
+      - name: Resolve the bump head
+        id: head
+        env:
+          PUSHED_HEAD: ${{ steps.push.outputs.head }}
+        run: |
+          set -euo pipefail
+          SHA="$PUSHED_HEAD"
+          if [ "$EXISTS" = "true" ]; then
+            SHA=$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)
+          fi
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not resolve the head of ${BRANCH}"
+            exit 1
+          fi
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      # Runs on a resumed run too (branch pushed earlier, PR missing): bot-open-pr only adds
+      # labels when the PR is open, and opens none when the branch already had one.
       - name: Open the PR (trusted commit)
         id: open
-        if: steps.branch.outputs.exists == 'false' && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
-          BRANCH: ${{ steps.branch.outputs.name }}
-          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
-          PREVIOUS: ${{ needs.prepare.outputs.previous }}
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           BODY="$RUNNER_TEMP/pr-body.md"
+          REPORT="$RUNNER_TEMP/candidate/out/report.md"
           {
             echo "Bumps \`${CLIENT_PACKAGE}\` from ${PREVIOUS} to ${VERSION} and adapts the existing tools."
             echo
-            if [ -f /tmp/client-diff/summary.md ]; then cat /tmp/client-diff/summary.md; echo; fi
+            if [ -f "$RUNNER_TEMP/client-diff/summary.md" ]; then cat "$RUNNER_TEMP/client-diff/summary.md"; echo; fi
             echo "## Claude's report"
             echo
-            if [ -f /tmp/claude-report.md ]; then
-              sed 's/@\([A-Za-z0-9]\)/@\xe2\x80\x8b\1/g' /tmp/claude-report.md
+            if [ -s "$REPORT" ]; then
+              bash .github/scripts/clean-text.sh "$REPORT" 40000
             else
-              echo "Claude ended without a report (${CLAUDE_OUTCOME})."
+              echo "No report (Claude: ${CLAUDE_OUTCOME:-not run, branch existed})."
             fi
             echo
             echo "New endpoints are judged separately (docs/tool-rubric.md); YES answers become their own tool/ PRs on top of this branch."
           } > "$BODY"
           EXTRA=()
-          if [ "$CLAUDE_OUTCOME" != "success" ]; then EXTRA=(--label needs-human-review); fi
-          git show "${GITHUB_SHA}:.github/scripts/bot-open-pr.sh" | bash -s -- \
+          if [ "$EXISTS" = "false" ] && [ "$CLAUDE_OUTCOME" != "success" ]; then EXTRA=(--label needs-human-review); fi
+          bash .github/scripts/bot-open-pr.sh \
             --branch "$BRANCH" --title "chore(deps): bump ${CLIENT_PACKAGE} to ${VERSION}" --body-file "$BODY" \
             --label client-bump --label steve-bot "${EXTRA[@]}"
 
@@ -358,6 +434,15 @@ jobs:
           name: client-diff
           path: /tmp/client-diff
 
+      # The new release's types, outside the repository (main still has the old client).
+      - name: Fetch the new client's types
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/client-types
+          npm install --ignore-scripts --no-audit --no-fund --prefix /tmp/client-types "${CLIENT_PACKAGE}@${VERSION}"
+
       - name: Judge the endpoints
         uses: ./.github/actions/claude-fix
         with:
@@ -367,7 +452,7 @@ jobs:
           prompt: |
             ## Task: product judgment for @vrsttl/steve-api-client ${{ needs.prepare.outputs.version }}
 
-            Read `docs/tool-rubric.md` (the rubric and the hard exclusions), `/tmp/client-diff/summary.json` (`endpoints.added` and `endpoints.changed` are the candidates; the rest is data), `src/tools/registry.ts` and the tool files it imports, and the client's types for each candidate in `node_modules/@vrsttl/steve-api-client` after `pnpm install --frozen-lockfile`.
+            Read `docs/tool-rubric.md` (the rubric and the hard exclusions), `/tmp/client-diff/summary.json` (`endpoints.added` and `endpoints.changed` are the candidates; the rest is data), `src/tools/registry.ts` and the tool files it imports, and the NEW client's types for each candidate in `/tmp/client-types/node_modules/@vrsttl/steve-api-client` (read them with the Read tool).
 
             For EVERY candidate operation (exactly as written in the summary, for example `GET /delivery`), answer every rubric question and decide `yes` or `no`, following the decision rules. A changed endpoint that an existing tool already covers is usually `no` (the bump PR adapts it) unless the change gives operators something new. Write the judgment file `/tmp/judgment.json` in the format at the end of the rubric, with the Write tool. Change nothing in the repository.
 
@@ -430,17 +515,19 @@ jobs:
 
   build:
     name: Build ${{ matrix.entry.tool }} (Claude)
-    needs: [prepare, judge, bump]
+    needs: [prepare, judge, bump-publish]
     if: >-
+      !cancelled() &&
       needs.judge.outputs.build_count != '0' &&
       needs.prepare.outputs.dry_run != 'true' &&
-      needs.bump.result == 'success'
+      needs.bump-publish.result == 'success'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         entry: ${{ fromJSON(needs.judge.outputs.build) }}
+    # Claude holds no write credential here; build-publish pushes.
     permissions:
       contents: read
       pull-requests: read
@@ -450,7 +537,7 @@ jobs:
       SLUG: ${{ matrix.entry.slug }}
       TOOL: ${{ matrix.entry.tool }}
       OPERATION: ${{ matrix.entry.operation }}
-      BASE_BRANCH: ${{ needs.bump.outputs.branch }}
+      BASE_HEAD: ${{ needs.bump-publish.outputs.head }}
     steps:
       - name: Pick the branch
         id: branch
@@ -471,7 +558,7 @@ jobs:
         if: steps.branch.outputs.skip == 'false'
         with:
           # On top of the bump, so the tool sees the new client.
-          ref: ${{ needs.bump.outputs.branch }}
+          ref: ${{ env.BASE_HEAD }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -498,7 +585,8 @@ jobs:
           git config user.name "steve-mcp-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          echo "_trusted/" >> .git/info/exclude
+          mkdir -p "$RUNNER_TEMP/trusted"
+          git show "${GITHUB_SHA}:scripts/ci/sandbox-roundtrip.mjs" > "$RUNNER_TEMP/trusted/sandbox-roundtrip.mjs"
 
       - name: Build the tool
         id: claude
@@ -519,27 +607,17 @@ jobs:
             - If the answers say `extend`, add the field or filter to the existing tool instead of a new one.
             - Read tools: `READ_ONLY` annotations, paging through the existing helpers, an operator-facing description in plain language.
             - Write tools: `defineWriteTool` only (preview, then confirm with the exact payload hash, 10-minute single-use confirmation_id, explicit `env` with no default, the production warning, the local audit log); `destructiveHint` for deletes and cancels.
-            - Hard exclusions (CI fails on them): no `/auth` call, no write on an existing order except create and cancel, Steve paths as string literals only.
+            - Hard exclusions (the publisher refuses them): no `/auth` call, no write on an existing order except create and cancel, Steve methods called directly with string-literal paths only.
             - TDD: commit the failing tests alone (`test: ... (RED)`), then the tool (`feat(tools): ... (GREEN)`). Keep `pnpm test:coverage` at 100%. Register the tool in `src/tools/registry.ts` and document it in the README tool list.
             - Sandbox round trip: write `test/sandbox/${{ env.TOOL }}.roundtrip.json`, a JSON array of calls `{ "tool": "...", "args": { ... }, "confirm": true|false }` that exercises the tool against the Steve SANDBOX (reads: one or two calls; writes: `"env": "sandbox"` in args, and `"confirm": true` only when confirming is safe in the sandbox). A trusted step runs it after you; it prints only ok or the error code.
-            - Finish with `pnpm typecheck`, `pnpm test:coverage` and `pnpm build` green and everything committed. Do not push. Write a short report to `/tmp/claude-report.md`.
+            - Finish with `pnpm typecheck`, `pnpm test:coverage` and `pnpm build` green and everything committed (uncommitted changes are discarded). The publish job pushes and opens the PR. Write a short report to `/tmp/loop-out/report.md`.
 
-      - name: Reject workflow changes
+      # Verify exactly what gets published: the committed tree.
+      - name: Discard uncommitted changes
         if: steps.branch.outputs.skip == 'false'
         run: |
-          set -euo pipefail
-          if [ -n "$(git diff --name-only "origin/main...HEAD" -- .github)" ]; then
-            echo "::error::Claude changed .github/; refusing to push"
-            exit 1
-          fi
-
-      - name: Hard-exclusion scan (trusted commit)
-        if: steps.branch.outputs.skip == 'false'
-        run: |
-          set -euo pipefail
-          mkdir -p _trusted
-          git show "${GITHUB_SHA}:scripts/ci/tool-policy.mjs" > _trusted/tool-policy.mjs
-          node _trusted/tool-policy.mjs src
+          git reset --hard -q
+          git clean -fdq
 
       - name: Verify (typecheck, coverage, build)
         id: verify
@@ -552,7 +630,8 @@ jobs:
           pnpm test:coverage
           pnpm build
 
-      - name: Sandbox round trip (trusted runner)
+      # Accepted risk (docs/automation.md): the built code runs here with the sandbox credentials.
+      - name: Sandbox round trip
         id: roundtrip
         if: steps.branch.outputs.skip == 'false' && steps.verify.outcome == 'success'
         continue-on-error: true
@@ -563,68 +642,153 @@ jobs:
           STEVE_SHOP_CODE: ${{ secrets.STEVE_SANDBOX_SHOP_CODE }}
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/checks"
           CALLS="test/sandbox/${TOOL}.roundtrip.json"
           if [ ! -f "$CALLS" ]; then
-            echo "No ${CALLS}" | tee "$RUNNER_TEMP/roundtrip.txt"
+            echo "No ${CALLS}" | tee "$RUNNER_TEMP/checks/roundtrip.txt"
             exit 1
           fi
-          git show "${GITHUB_SHA}:scripts/ci/sandbox-roundtrip.mjs" > _trusted/sandbox-roundtrip.mjs
-          node _trusted/sandbox-roundtrip.mjs "$CALLS" dist/steve-mcp.js | tee "$RUNNER_TEMP/roundtrip.txt"
+          # The trusted runner, resolved against this checkout's node_modules.
+          cp "$RUNNER_TEMP/trusted/sandbox-roundtrip.mjs" scripts/ci/.roundtrip-trusted.mjs
+          node scripts/ci/.roundtrip-trusted.mjs "$CALLS" dist/steve-mcp.js | tee "$RUNNER_TEMP/checks/roundtrip.txt"
 
-      - name: Push the branch
-        if: steps.branch.outputs.skip == 'false'
+      - name: Bundle the commits, the checks and the report
+        if: always() && steps.branch.outputs.skip == 'false'
         env:
-          PAT: ${{ secrets.STEVE_CI_BOT_PAT }}
-          BRANCH: ${{ steps.branch.outputs.name }}
-        run: |
-          set -euo pipefail
-          if [ -z "$PAT" ]; then
-            echo "::error::The STEVE_CI_BOT_PAT repository secret is not set"
-            exit 1
-          fi
-          git push "https://x-access-token:${PAT}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${BRANCH}"
-
-      - name: Open the PR (trusted commit)
-        if: steps.branch.outputs.skip == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
-          BRANCH: ${{ steps.branch.outputs.name }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           ROUNDTRIP_OUTCOME: ${{ steps.roundtrip.outcome }}
-          BUMP_PR: ${{ needs.bump.outputs.pr }}
         run: |
           set -euo pipefail
+          rm -f scripts/ci/.roundtrip-trusted.mjs
+          OUT="${RUNNER_TEMP}/candidate"
+          git show "${GITHUB_SHA}:.github/scripts/bundle-candidate.sh" | bash -s -- "$BASE_HEAD" "$OUT"
+          mkdir -p "${OUT}/out"
+          if [ -f /tmp/loop-out/report.md ]; then cp /tmp/loop-out/report.md "${OUT}/out/report.md"; fi
+          if [ -f "$RUNNER_TEMP/checks/roundtrip.txt" ]; then cp "$RUNNER_TEMP/checks/roundtrip.txt" "${OUT}/out/roundtrip.txt"; fi
+          {
+            echo "claude=${CLAUDE_OUTCOME}"
+            echo "verify=${VERIFY_OUTCOME}"
+            echo "roundtrip=${ROUNDTRIP_OUTCOME:-skipped}"
+          } > "${OUT}/out/checks.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.branch.outputs.skip == 'false'
+        with:
+          name: tool-${{ matrix.entry.slug }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-publish:
+    name: Push ${{ matrix.entry.tool }} and open its PR (trusted)
+    needs: [prepare, judge, bump-publish, build]
+    if: >-
+      !cancelled() &&
+      needs.judge.outputs.build_count != '0' &&
+      needs.prepare.outputs.dry_run != 'true' &&
+      needs.bump-publish.result == 'success' &&
+      needs.build.result != 'skipped'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        entry: ${{ fromJSON(needs.judge.outputs.build) }}
+    permissions:
+      contents: read
+    env:
+      SLUG: ${{ matrix.entry.slug }}
+      TOOL: ${{ matrix.entry.tool }}
+      OPERATION: ${{ matrix.entry.operation }}
+      BASE_BRANCH: ${{ needs.bump-publish.outputs.branch }}
+      BASE_HEAD: ${{ needs.bump-publish.outputs.head }}
+      BUMP_PR: ${{ needs.bump-publish.outputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Absent when the build skipped (tool/<slug> existed already) or failed before bundling.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: candidate
+        continue-on-error: true
+        with:
+          name: tool-${{ matrix.entry.slug }}
+          path: ${{ runner.temp }}/candidate
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.candidate.outcome == 'success'
+        with:
+          name: judgment
+          path: ${{ runner.temp }}/judgment
+
+      - name: Validate and push
+        id: push
+        if: steps.candidate.outcome == 'success'
+        uses: ./.github/actions/publish-candidate
+        with:
+          bundle_dir: ${{ runner.temp }}/candidate
+          expected_base: ${{ env.BASE_HEAD }}
+          branch: tool/${{ matrix.entry.slug }}
+          scan: node scripts/ci/tool-policy.mjs
+          scan_subdir: src
+          token: ${{ secrets.STEVE_CI_BOT_PAT }}
+
+      - name: Open the PR (trusted commit)
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/candidate/out"
+          # Only known outcome values; anything else counts as a failure.
+          check() {
+            local v
+            v=$(grep -m1 -E "^$1=" "$OUT/checks.txt" 2>/dev/null | cut -d= -f2 || true)
+            if [[ "$v" =~ ^(success|failure|cancelled|skipped)$ ]]; then echo "$v"; else echo "unknown"; fi
+          }
+          CLAUDE=$(check claude)
+          VERIFY=$(check verify)
+          ROUNDTRIP=$(check roundtrip)
           BODY="$RUNNER_TEMP/pr-body.md"
           {
-            cat "/tmp/judgment/build-${SLUG}.md"
+            cat "$RUNNER_TEMP/judgment/build-${SLUG}.md"
             echo
             echo "Built on \`${BASE_BRANCH}\`${BUMP_PR:+ (#${BUMP_PR})}: merge the client bump first."
             echo
             echo "## Checks before the PR"
             echo
-            echo "- Claude: ${CLAUDE_OUTCOME}"
-            echo "- typecheck, 100% coverage, build: ${VERIFY_OUTCOME}"
-            echo "- Sandbox round trip: ${ROUNDTRIP_OUTCOME:-skipped}"
-            if [ -f "$RUNNER_TEMP/roundtrip.txt" ]; then
+            echo "- Claude: ${CLAUDE}"
+            echo "- typecheck, 100% coverage, build: ${VERIFY}"
+            echo "- Sandbox round trip: ${ROUNDTRIP}"
+            if [ -f "$OUT/roundtrip.txt" ]; then
+              # Only lines in the round-trip runner's own format, then redacted.
+              grep -E '^([a-z][a-z0-9_]* (call|preview|confirm): (ok|error [A-Z][A-Z_]{1,40})|sandbox round trip: [0-9]+ of [0-9]+ steps ok|No test/sandbox/[a-z0-9_]+\.roundtrip\.json)$' \
+                "$OUT/roundtrip.txt" > "$RUNNER_TEMP/roundtrip.txt" || true
               echo
               echo '~~~~text'
-              cat "$RUNNER_TEMP/roundtrip.txt"
+              bash .github/scripts/clean-text.sh "$RUNNER_TEMP/roundtrip.txt" 8000
               echo '~~~~'
             fi
             echo
             echo "## Claude's report"
             echo
-            if [ -f /tmp/claude-report.md ]; then
-              sed 's/@\([A-Za-z0-9]\)/@\xe2\x80\x8b\1/g' /tmp/claude-report.md
+            if [ -s "$OUT/report.md" ]; then
+              bash .github/scripts/clean-text.sh "$OUT/report.md" 40000
             else
               echo "No report."
             fi
           } > "$BODY"
           EXTRA=()
-          if [ "$CLAUDE_OUTCOME" != "success" ] || [ "$VERIFY_OUTCOME" != "success" ] || [ "$ROUNDTRIP_OUTCOME" != "success" ]; then
+          if [ "$CLAUDE" != "success" ] || [ "$VERIFY" != "success" ] || [ "$ROUNDTRIP" != "success" ]; then
             EXTRA=(--label needs-human-review)
           fi
-          git show "${GITHUB_SHA}:.github/scripts/bot-open-pr.sh" | bash -s -- \
-            --branch "$BRANCH" --title "feat(tools): ${TOOL} for ${OPERATION}" --body-file "$BODY" \
+          bash .github/scripts/bot-open-pr.sh \
+            --branch "tool/${SLUG}" --title "feat(tools): ${TOOL} for ${OPERATION}" --body-file "$BODY" \
             --label tool-build --label steve-bot "${EXTRA[@]}"

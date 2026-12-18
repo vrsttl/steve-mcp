@@ -75,13 +75,26 @@ describe.each(AUTOMATION)('%s', (f) => {
     expect(runs).not.toMatch(/@coderabbitai (resolve|approve)/)
   })
 
-  it('gives Claude only the sandbox credentials', () => {
+  it('gives Claude only the sandbox credentials and a read-only token', () => {
     for (const s of allSteps(w).filter((x) => x.uses?.endsWith('/actions/claude-fix'))) {
       const secrets = [...JSON.stringify(s.with).matchAll(/secrets\.(\w+)/g)].map((m) => m[1])
       for (const name of secrets) {
-        expect(name, s.name).toMatch(/^(CLAUDE_CODE_OAUTH_TOKEN|STEVE_CI_BOT_PAT|STEVE_SANDBOX_(CLIENT_ID|CLIENT_SECRET|SHOP_CODE))$/)
+        expect(name, s.name).toMatch(/^(CLAUDE_CODE_OAUTH_TOKEN|STEVE_SANDBOX_(CLIENT_ID|CLIENT_SECRET|SHOP_CODE))$/)
       }
+      expect(s.with?.github_token, s.name).toBe('${{ github.token }}')
       expect(s.env ?? {}, s.name).toEqual({})
+    }
+  })
+
+  it('keeps the bot PAT out of every job that runs Claude, and persists no credentials there', () => {
+    for (const [name, job] of Object.entries(w.jobs)) {
+      const steps = job.steps ?? []
+      const at = steps.findIndex((x) => x.uses?.endsWith('/actions/claude-fix'))
+      if (at < 0) continue
+      for (const c of steps.filter((x) => x.uses?.startsWith('actions/checkout@'))) {
+        expect(c.with?.['persist-credentials'], name).toBe(false)
+      }
+      for (const x of steps.slice(at)) expect(JSON.stringify(x), `${name}: ${x.name}`).not.toContain('STEVE_CI_BOT_PAT')
     }
   })
 })
@@ -95,25 +108,23 @@ describe('the claude-fix action', () => {
     expect(action.inputs.max_turns.default).toBe('100')
   })
 
-  it('denies merging, reviewing, force pushes, tags, publishing, the network and .github edits', () => {
+  it('denies pushing, every gh write, tags, publishing, the network and .github edits', () => {
     for (const rule of [
-      'Bash(gh pr merge *)',
-      'Bash(gh pr review *)',
-      'Bash(gh api *merge*)',
-      'Bash(gh api *-X*)',
-      'Bash(gh api *mutation*)',
-      'Bash(git push --force*)',
-      'Bash(git tag *)',
-      'Bash(gh release *)',
-      'Bash(gh secret *)',
-      'Bash(pnpm publish *)',
+      'Bash(git push*)',
+      'Bash(git tag*)',
+      'Bash(gh api*)',
+      'Bash(gh pr merge*)',
+      'Bash(gh pr review*)',
+      'Bash(gh pr comment*)',
+      'Bash(gh release*)',
+      'Bash(gh secret*)',
+      'Bash(pnpm publish*)',
       'Bash(curl *)',
       'WebFetch',
       'Edit(.github/**)',
     ]) {
       expect(settingsStep.run, rule).toContain(`"${rule}"`)
     }
-    expect(settingsStep.run).not.toContain('"Bash(gh api *)"')
   })
 
   it('passes only sandbox Steve variables to Claude', () => {
@@ -137,37 +148,30 @@ describe('client-bump.yml', () => {
     expect(raw('client-bump.yml')).toMatch(/--allow-external-refs=false/)
   })
 
-  it('takes the rubric gate, the exclusion scan, the round-trip runner and the PR helper from the trusted commit', () => {
+  it('takes the rubric gate and the round-trip runner from the trusted commit', () => {
     expect(step(w.jobs.judge, 'Rubric gate (trusted commit)').run).toContain('git show "${GITHUB_SHA}:scripts/ci/rubric-gate.mjs"')
-    for (const job of [w.jobs.bump, w.jobs.build]) {
-      expect(step(job, 'Hard-exclusion scan (trusted commit)').run).toContain('git show "${GITHUB_SHA}:scripts/ci/tool-policy.mjs"')
-      expect(step(job, 'Open the PR (trusted commit)').run).toContain('git show "${GITHUB_SHA}:.github/scripts/bot-open-pr.sh" | bash -s --')
-    }
-    expect(step(w.jobs.build, 'Sandbox round trip (trusted runner)').run).toContain(
-      'git show "${GITHUB_SHA}:scripts/ci/sandbox-roundtrip.mjs"',
-    )
+    expect(step(w.jobs.build, 'Start the branch').run).toContain('git show "${GITHUB_SHA}:scripts/ci/sandbox-roundtrip.mjs"')
   })
 
-  it('scans for exclusions and workflow changes before anything is pushed, with no credentials for Claude', () => {
-    for (const job of [w.jobs.bump, w.jobs.build]) {
-      const names = (job.steps ?? []).map((s) => s.name)
-      const push = names.indexOf('Push the branch')
-      expect(push).toBeGreaterThanOrEqual(0)
-      for (const guard of ['Reject workflow changes', 'Hard-exclusion scan (trusted commit)']) {
-        const at = names.indexOf(guard)
-        expect(at, guard).toBeGreaterThanOrEqual(0)
-        expect(at, guard).toBeLessThan(push)
-      }
-      const checkout = (job.steps ?? []).find((s) => s.uses?.startsWith('actions/checkout@'))
-      expect(checkout?.with?.['persist-credentials']).toBe(false)
+  it('pushes only from the trusted publish jobs, after the .github check and the exclusion scan', () => {
+    for (const name of ['bump-publish', 'build-publish']) {
+      const job = w.jobs[name]
+      expect(job.steps?.[0].with?.ref, name).toBe('${{ github.sha }}')
+      const push = step(job, 'Validate and push')
+      expect(push.uses).toBe('./.github/actions/publish-candidate')
+      expect(push.with?.scan).toBe('node scripts/ci/tool-policy.mjs')
+      expect(push.with?.scan_subdir).toBe('src')
+      expect(step(job, 'Open the PR (trusted commit)').run).toContain('bash .github/scripts/bot-open-pr.sh')
     }
+    expect(JSON.stringify(w.jobs.bump)).not.toContain('STEVE_CI_BOT_PAT')
+    expect(JSON.stringify(w.jobs.build)).not.toContain('STEVE_CI_BOT_PAT')
   })
 
   it('labels the PRs and escalates failed checks', () => {
-    expect(step(w.jobs.bump, 'Open the PR (trusted commit)').run).toContain('--label client-bump --label steve-bot')
-    const open = step(w.jobs.build, 'Open the PR (trusted commit)').run
+    expect(step(w.jobs['bump-publish'], 'Open the PR (trusted commit)').run).toContain('--label client-bump --label steve-bot')
+    const open = step(w.jobs['build-publish'], 'Open the PR (trusted commit)').run
     expect(open).toContain('--label tool-build --label steve-bot')
-    expect(open).toMatch(/ROUNDTRIP_OUTCOME" != "success".*needs-human-review/s)
+    expect(open).toMatch(/ROUNDTRIP" != "success".*needs-human-review/s)
   })
 
   it('records every NO in one issue closed as not planned', () => {
@@ -177,19 +181,35 @@ describe('client-bump.yml', () => {
     expect(w.jobs.decline.permissions).toEqual({ issues: 'write' })
   })
 
-  it('builds one tool at a time, on the bump branch, only when the bump succeeded and not in a dry run', () => {
-    expect(w.jobs.build.strategy?.['max-parallel']).toBe(1)
-    expect(w.jobs.build.if).toMatch(/needs\.bump\.result == 'success'/)
-    expect(w.jobs.build.if).toMatch(/dry_run != 'true'/)
+  it('builds and publishes one tool at a time, on the pushed bump, only when the bump was published and not in a dry run', () => {
+    for (const name of ['build', 'build-publish']) {
+      const job = w.jobs[name]
+      expect(job.strategy?.['max-parallel'], name).toBe(1)
+      expect(job.if, name).toMatch(/needs\.bump-publish\.result == 'success'/)
+      expect(job.if, name).toMatch(/dry_run != 'true'/)
+    }
+    expect(w.jobs.build.steps?.find((x) => x.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe('${{ env.BASE_HEAD }}')
+    expect(step(w.jobs['build-publish'], 'Validate and push').with?.expected_base).toBe('${{ env.BASE_HEAD }}')
   })
 
   it('gives the round trip only the sandbox credentials', () => {
-    const env = step(w.jobs.build, 'Sandbox round trip (trusted runner)').env ?? {}
+    const env = step(w.jobs.build, 'Sandbox round trip').env ?? {}
     expect(Object.values(env).map(String).sort()).toEqual([
       '${{ secrets.STEVE_SANDBOX_CLIENT_ID }}',
       '${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}',
       '${{ secrets.STEVE_SANDBOX_SHOP_CODE }}',
     ])
+  })
+
+  it('queues real runs and keeps dry runs in their own group', () => {
+    const c = (w as unknown as { concurrency: { group: string; queue: string } }).concurrency
+    expect(c.group).toContain("format('client-bump-dry-{0}', github.run_id)")
+    expect(c.queue).toBe('max')
+  })
+
+  it('bumps to the exact released version and judges against its types', () => {
+    expect(step(w.jobs.bump, 'Bump the dependency').run).toContain('pnpm add -D "${CLIENT_PACKAGE}@${VERSION}"')
+    expect(step(w.jobs.judge, "Fetch the new client's types").run).toContain('--ignore-scripts')
   })
 })
 
@@ -205,7 +225,19 @@ describe('review-loop.yml', () => {
     expect(Object.keys(w.on).sort()).toEqual(['pull_request_review', 'push', 'schedule', 'workflow_dispatch', 'workflow_run'])
   })
 
-  it('takes the Claude action from main', () => {
-    for (const s of allSteps(w)) if (s.uses?.startsWith('./')) expect(s.uses).toBe('./_loop/.github/actions/claude-fix')
+  it('takes its scripts and actions from main', () => {
+    for (const job of Object.values(w.jobs)) {
+      const checkout = (job.steps ?? []).find((x) => x.uses?.startsWith('actions/checkout@'))
+      for (const s of job.steps ?? []) {
+        if (s.uses === './_loop/.github/actions/claude-fix') continue
+        if (s.uses?.startsWith('./') || (s.run?.includes('.github/scripts/') && !s.run.includes('_loop/'))) {
+          expect(checkout?.with?.ref, s.name).toBe('main')
+        }
+      }
+    }
+  })
+
+  it('scans every bot push for excluded endpoints', () => {
+    expect(raw('review-loop.yml')).toContain('SCAN: node scripts/ci/tool-policy.mjs')
   })
 })
