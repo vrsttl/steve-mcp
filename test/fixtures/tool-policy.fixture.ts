@@ -57,3 +57,15 @@ export const judgment = {
     },
   ],
 }
+
+/** Call forms that must not slip past the scan. */
+export const evasiveSource = {
+  path: 'src/tools/evasive.ts',
+  text: `
+    await ctx.steve.api.POST ('/auth/role', {})
+    await ctx.steve.api['DELETE']('/auth/role/{roleCode}', {})
+    await ctx.steve.api[\`PATCH\`](\`/order/{orderNumber}\`, {})
+    const write = ctx.steve.api.PATCH
+    await ctx.steve.api.GET("/order/{orderNumber}", {})
+  `,
+}

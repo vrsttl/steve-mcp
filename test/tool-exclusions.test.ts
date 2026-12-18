@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ALLOWED_ORDER_WRITES, exclusionReason, main, scanSources, scanToolNames } from '../scripts/ci/tool-policy.mjs'
 import { TOOLS } from '../src/tools/registry.js'
-import { badSource, cleanSource } from './fixtures/tool-policy.fixture.js'
+import { badSource, cleanSource, evasiveSource } from './fixtures/tool-policy.fixture.js'
 
 const root = join(import.meta.dirname, '..')
 
@@ -83,6 +83,17 @@ describe('scanSources', () => {
     ])
     expect(found.every((v) => v.path === 'src/tools/bad.ts')).toBe(true)
     expect(found[3].reason).toMatch(/string literal/)
+  })
+})
+
+describe('scanSources against evasive call forms', () => {
+  it('sees spaced and bracketed calls and flags a method taken without calling it', () => {
+    expect(scanSources([evasiveSource]).map((v) => v.call)).toEqual([
+      'POST /auth/role',
+      'DELETE /auth/role/{roleCode}',
+      'PATCH /order/{orderNumber}',
+      'PATCH <indirect>',
+    ])
   })
 })
 
