@@ -72,6 +72,13 @@ describe('product_draft_create preview', () => {
     expect(preview.warnings).toEqual(['The total weight is less than the contents weight. Check both values.'])
   })
 
+  it('accepts a title of 230 characters, the limit since spec v2.2026-12-16', async () => {
+    const h = writeHarness()
+    cleanSlate()
+    const productTitle = 'x'.repeat(230)
+    expect(resultOf(await h.run('product_draft_create', { ...draftInput, productTitle })).details).toMatchObject({ productTitle })
+  })
+
   it('stops when the product already exists', async () => {
     const h = writeHarness()
     steveRoute('get', '/product/:productNumber', () => json({ productNumber: 'ambrosio-tipo1-5kg' }))
@@ -94,6 +101,7 @@ describe('product_draft_create preview', () => {
       { productNumber: 'a/b' },
       { productNumber: ' lead' },
       { productNumber: 'x'.repeat(54) },
+      { productTitle: 'x'.repeat(231) },
       { contentsUnit: 'bucket' },
       { contentsWeightGram: 1.5 },
       { dimensions: { width: 1, height: 1 } },
@@ -110,6 +118,9 @@ describe('product_draft_create preview', () => {
       'must not contain',
     )
     expect(errorOf(await h.run('product_draft_create', { ...draftInput, productNumber: 'x ' })).message).toContain('space')
+    expect(errorOf(await h.run('product_draft_create', { ...draftInput, productTitle: 'x'.repeat(231) })).message).toContain(
+      '230',
+    )
   })
 })
 
