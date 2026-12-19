@@ -48,6 +48,8 @@ concurrency:
 
 env:
   GH_REPO: ${{ github.repository }}
+  # Same pin as the webshop's claude-fix action.
+  CLAUDE_MODEL: claude-opus-5-5
   LOOP_LABEL: steve-bot
   LOOP_BRANCH_RE: '^(bump|tool)/'
   # Repository-specific parts of the prompts and the publisher's trusted scan.
@@ -200,8 +202,14 @@ jobs:
         continue-on-error: true
         uses: ./_loop/.github/actions/claude-fix
         with:
+          model: ${{ env.CLAUDE_MODEL }}
+          max_turns: '20'
           allowed_bots: coderabbitai[bot],github-actions[bot]
           allow_gh: 'true'
+          system_prompt: >-
+            Answer CodeRabbit threads on one bot PR. _loop/threads.jsonl is the whole work list: read it
+            first, then only the files and lines it names and their tests. Do not explore the rest of
+            the repository.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           steve_sandbox_client_id: ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
@@ -401,8 +409,13 @@ jobs:
         continue-on-error: true
         uses: ./_loop/.github/actions/claude-fix
         with:
+          model: ${{ env.CLAUDE_MODEL }}
+          max_turns: '20'
           allow_gh: 'true'
-          max_turns: '150'
+          system_prompt: >-
+            Fix one failing CI run on a bot PR. _loop/ci-failure.log holds the failed job output: read
+            it first, then only the files it names and their tests. Do not explore the rest of the
+            repository.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           steve_sandbox_client_id: ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
@@ -680,8 +693,14 @@ jobs:
         continue-on-error: true
         uses: ./_loop/.github/actions/claude-fix
         with:
+          model: ${{ env.CLAUDE_MODEL }}
+          max_turns: '20'
           allowed_bots: github-actions[bot]
           allow_gh: 'true'
+          system_prompt: >-
+            Resolve merge conflicts on one bot PR. Work only on the files `git status` lists as
+            conflicted (and pnpm-lock.yaml through pnpm install). Do not explore the rest of the
+            repository.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           prompt: |
