@@ -114,9 +114,23 @@ describe('the claude-fix action', () => {
   const settingsStep = action.runs.steps.find((s) => s.name === 'Choose the permission set') as Step
   const claudeStep = action.runs.steps.find((s) => s.uses?.startsWith('anthropics/claude-code-action@')) as Step
 
-  it('pins the model and the turn budget like the webshop', () => {
+  it('pins the model like the webshop and keeps a tight default turn budget', () => {
     expect(action.inputs.model.default).toBe('claude-opus-5-5')
-    expect(action.inputs.max_turns.default).toBe('100')
+    expect(action.inputs.max_turns.default).toBe('20')
+  })
+
+  it("appends the caller's system prompt and logs every run's turns and cost to the job summary", () => {
+    expect(claudeStep.env?.APPEND_SYSTEM_PROMPT).toBe('${{ inputs.system_prompt }}')
+    const usage = action.runs.steps.find((s) => s.name === 'Log the Claude usage') as Step
+    expect(usage.if).toBe("always() && steps.claude.outcome != 'skipped'")
+    expect(usage.run).toBe('bash -c "$(base64 -d <<<"$USAGE_SCRIPT")" claude-usage.sh "$EXECUTION_FILE"')
+    expect(usage.env?.EXECUTION_FILE).toBe('${{ steps.claude.outputs.execution_file }}')
+    // The logger's text is kept in a step output before Claude starts, so Claude cannot change what runs.
+    expect(usage.env?.USAGE_SCRIPT).toBe('${{ steps.usage_script.outputs.b64 }}')
+    const keep = action.runs.steps.find((s) => s.name === 'Keep the usage logger') as Step
+    expect(keep.run).toContain('base64 -w0 "${GITHUB_ACTION_PATH}/../../scripts/claude-usage.sh"')
+    expect(action.runs.steps.indexOf(keep)).toBeLessThan(action.runs.steps.indexOf(claudeStep))
+    expect(action.runs.steps.indexOf(usage)).toBeGreaterThan(action.runs.steps.indexOf(claudeStep))
   })
 
   it('denies pushing, every gh write, tags, publishing, the network and .github edits', () => {
@@ -158,8 +172,60 @@ describe('the claude-fix action', () => {
   })
 })
 
+describe('every Claude call', () => {
+  const BUDGET: Record<string, Record<string, string>> = {
+    'client-bump.yml': { bump: '12', judge: '20', build: '50' },
+    'review-loop.yml': { 'review-fix': '20', 'ci-fix': '20', 'conflict-fix': '20' },
+  }
+
+  it.each(AUTOMATION)('%s sets the pinned model, its own turn budget and a system prompt naming the files', (f) => {
+    const w = wf(f) as Workflow & { env: Record<string, string> }
+    expect(w.env.CLAUDE_MODEL).toBe('claude-opus-5-5')
+    const seen: Record<string, string> = {}
+    for (const [name, job] of Object.entries(w.jobs)) {
+      for (const s of (job.steps ?? []).filter((x) => x.uses?.endsWith('/actions/claude-fix'))) {
+        expect(s.with?.model, name).toBe('${{ env.CLAUDE_MODEL }}')
+        expect(String(s.with?.system_prompt ?? '').trim().length, name).toBeGreaterThan(40)
+        seen[name] = String(s.with?.max_turns)
+      }
+    }
+    expect(seen).toEqual(BUDGET[f])
+  })
+})
+
 describe('client-bump.yml', () => {
   const w = wf('client-bump.yml')
+
+  it('opens the bump PR without Claude when the checks pass, and gives Claude only the failing output', () => {
+    const names = (w.jobs.bump.steps ?? []).map((x) => x.name)
+    const verify = step(w.jobs.bump, 'Check the bump (no AI)')
+    expect(verify.run).toContain('bash .github/scripts/run-checks.sh')
+    for (const c of ['pnpm install --frozen-lockfile', 'pnpm typecheck', 'pnpm test:coverage', 'pnpm build']) {
+      expect(verify.run, c).toContain(`'${c}'`)
+    }
+    const claude = step(w.jobs.bump, 'Fix the failing check (Claude)')
+    expect(claude.if).toBe("steps.branch.outputs.exists == 'false' && steps.verify.outcome == 'failure'")
+    expect(String(claude.with?.prompt)).toContain('/tmp/bump-failure.log')
+    expect(step(w.jobs.bump, 'Check again after Claude').run).toContain('git show "${GITHUB_SHA}:.github/scripts/run-checks.sh"')
+    // Files Claude's run leaves behind (even git-excluded ones such as a stray .npmrc) never reach the checks.
+    expect(step(w.jobs.bump, 'Check again after Claude').run).toContain('git clean -fdxq -e node_modules/')
+    expect(step(w.jobs.build, 'Discard uncommitted changes').run).toContain('git clean -fdxq -e node_modules/')
+    const order = ['Bump the dependency', 'Check the bump (no AI)', 'Fix the failing check (Claude)', 'Check again after Claude'].map((n) =>
+      names.indexOf(n),
+    )
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    const open = step(w.jobs['bump-publish'], 'Open the PR (trusted commit)').run
+    expect(open).toMatch(/"\$VERIFIED" != "true".*needs-human-review/s)
+  })
+
+  it('starts the judge only for a non-empty endpoint list', () => {
+    expect(w.jobs.judge.if).toContain("needs.prepare.outputs.candidates != '0'")
+    expect(step(w.jobs.judge, 'Count the candidates (no AI)').run).toContain('(.endpoints.added + .endpoints.changed) | unique | length')
+    expect(step(w.jobs.judge, 'Judge the endpoints').if).toBe("steps.count.outputs.n != '0'")
+    const outputs = (w.jobs.judge as unknown as { outputs: Record<string, string> }).outputs
+    expect(outputs.build_count).toBe("${{ steps.gate.outputs.build_count || '0' }}")
+    expect(outputs.decline_count).toBe("${{ steps.gate.outputs.decline_count || '0' }}")
+  })
 
   it('runs on the client release dispatch and on demand, dry run by default and off main', () => {
     expect(w.on.repository_dispatch).toEqual({ types: ['steve-api-client-released'] })
