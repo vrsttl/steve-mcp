@@ -48,7 +48,14 @@ export const productDraftCreate = defineWriteTool({
   },
   fields: {
     productNumber: pathReferenceField('product number', 53, 'Your product number (SKU) for the new product, up to 53 characters.'),
-    productTitle: z.string().trim().min(1).max(255).describe('Product title.'),
+    productTitle: z
+      .string()
+      .trim()
+      .min(1)
+      .max(230)
+      .describe(
+        'Product title, up to 230 characters. Steve appends the contents (for example ", 75 ml") when it creates the product, and the result must stay within 255.',
+      ),
     ean: z.string().trim().min(1).max(255).describe('EAN (barcode number).'),
     taricCode: z.string().trim().min(1).max(50).describe('TARIC customs code.'),
     contentsAmount: z.number().positive().max(10_000_000).describe('Amount of contents, for example 1 or 500.'),

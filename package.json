@@ -46,7 +46,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "@vrsttl/steve-api-client": "^0.1.1",
+    "@vrsttl/steve-api-client": "^0.1.3",
     "esbuild": "^0.27.7",
     "msw": "3.0.11",
     "typescript": "^5.9.3",
